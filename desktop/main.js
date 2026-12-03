@@ -82,7 +82,7 @@ const ROOT = app.isPackaged ? process.resourcesPath : path.resolve(__dirname, '.
 let PORT = parseInt(process.env.PORT || '18080', 10);
 let SERVER_URL = `http://127.0.0.1:${PORT}`;
 if (app.isPackaged) {
-  const userDir = process.env.IA_USER_DATA_DIR || path.join(app.getPath('appData'), 'InterviewAssistant');
+  const userDir = process.env.IA_USER_DATA_DIR || path.join(app.getPath('appData'), 'SevenSins');
   fs.mkdirSync(userDir, { recursive: true });
   app.setPath('userData', userDir);
 }

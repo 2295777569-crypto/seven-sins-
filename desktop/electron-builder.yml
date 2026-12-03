@@ -1,4 +1,4 @@
-appId: io.github.walnut233.sevensins
+appId: com.sevensins.app
 productName: 七宗罪
 executableName: SevenSins
 electronDist: node_modules/electron/dist
@@ -47,4 +47,4 @@ nsis:
   deleteAppDataOnUninstall: false
   differentialPackage: false
   useZip: true
-  artifactName: InterviewAssistant-${version}-Setup-${arch}.${ext}
+  artifactName: SevenSins-${version}-Setup-${arch}.${ext}
