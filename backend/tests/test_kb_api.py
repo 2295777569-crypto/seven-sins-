@@ -17,6 +17,8 @@ def app_client(tmp_path: Path, monkeypatch):
 
     cfg = get_config()
     monkeypatch.setattr(cfg, "kb_enabled", True, raising=False)
+    monkeypatch.setattr(cfg, "kb_embedding_enabled", False, raising=False)
+    monkeypatch.setattr(cfg, "kb_hybrid_enabled", False, raising=False)
     monkeypatch.setattr(cfg, "kb_dir", str(tmp_path / "kb"), raising=False)
     monkeypatch.setattr(cfg, "kb_db_path", str(tmp_path / "kb.sqlite"), raising=False)
     monkeypatch.setattr(cfg, "kb_cache_dir", str(tmp_path / "kb_cache"), raising=False)
@@ -27,6 +29,12 @@ def app_client(tmp_path: Path, monkeypatch):
     kb_dir.mkdir(parents=True, exist_ok=True)
     (kb_dir / "redis.md").write_text(
         "# Redis\n\n## RDB\n\nRedis 支持 RDB 快照持久化。\n", encoding="utf-8"
+    )
+    intro_dir = kb_dir / "intro-script"
+    intro_dir.mkdir()
+    (intro_dir / "self.md").write_text(
+        "# 自我介绍\n\n## 项目经历\n\n我负责 Redis 持久化方案设计，熟悉缓存架构。\n",
+        encoding="utf-8",
     )
 
     indexer._store = None
@@ -174,3 +182,83 @@ def test_delete_doc_rejects_traversal(app_client):
 def test_delete_doc_rejects_empty_path(app_client):
     r = app_client.request("DELETE", "/api/kb/docs", params={"path": ""})
     assert r.status_code == 400
+
+
+def test_docs_path_prefix_filters_to_intro(app_client):
+    r = app_client.get("/api/kb/docs", params={"path_prefix": "intro-script"})
+    assert r.status_code == 200
+    items = r.json()["items"]
+    assert items
+    assert all(item["path"].startswith("intro-script/") for item in items)
+
+
+def test_intro_docs_doc_and_search(app_client):
+    docs = app_client.get("/api/kb/intro-docs").json()["items"]
+    assert any(item["path"] == "intro-script/self.md" for item in docs)
+
+    doc = app_client.get(
+        "/api/kb/intro-doc", params={"path": "intro-script/self.md"}
+    )
+    assert doc.status_code == 200
+    assert "Redis 持久化" in doc.json()["text"]
+
+    hits = app_client.post(
+        "/api/kb/intro-search", json={"query": "Redis 持久化 RDB", "k": 3}
+    )
+    assert hits.status_code == 200
+    body = hits.json()
+    assert body["hits"]
+    assert all(h["path"].startswith("intro-script/") for h in body["hits"])
+
+
+def test_intro_doc_rejects_outside_path(app_client):
+    r = app_client.get("/api/kb/intro-doc", params={"path": "redis.md"})
+    assert r.status_code == 400
+
+
+def test_intro_upload_forces_prefix(app_client):
+    r = app_client.post(
+        "/api/kb/intro-upload",
+        files={"file": ("project.md", "# 项目\n\n负责网关重构。".encode("utf-8"), "text/markdown")},
+    )
+    assert r.status_code == 200
+    assert r.json()["path"] == "intro-script/project.md"
+
+
+def test_intro_delete_forces_prefix(app_client):
+    r = app_client.request(
+        "DELETE", "/api/kb/intro-docs", params={"path": "redis.md"}
+    )
+    assert r.status_code == 400
+
+
+def test_doc_raw_returns_original_markdown(app_client):
+    r = app_client.get("/api/kb/doc/raw", params={"path": "redis.md"})
+    assert r.status_code == 200
+    body = r.json()
+    assert body["path"] == "redis.md"
+    assert "# Redis" in body["text"]
+    assert "## RDB" in body["text"]
+
+
+def test_doc_raw_subdirectory_ok(app_client):
+    r = app_client.get("/api/kb/doc/raw", params={"path": "intro-script/self.md"})
+    assert r.status_code == 200
+    assert "# 自我介绍" in r.json()["text"]
+
+
+def test_doc_raw_missing_file_404(app_client):
+    r = app_client.get("/api/kb/doc/raw", params={"path": "nope.md"})
+    assert r.status_code == 404
+
+
+def test_doc_raw_rejects_non_text_extension(app_client):
+    r = app_client.get("/api/kb/doc/raw", params={"path": "x.pdf"})
+    assert r.status_code == 415
+
+
+def test_doc_raw_rejects_path_traversal(app_client):
+    r = app_client.get("/api/kb/doc/raw", params={"path": "../outside.md"})
+    assert r.status_code == 400
+    r2 = app_client.get("/api/kb/doc/raw", params={"path": "a/../../x.md"})
+    assert r2.status_code == 400

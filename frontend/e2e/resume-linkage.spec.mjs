@@ -129,6 +129,6 @@ test.describe('shared resume mount', () => {
     await expect(page.getByText('李四_后端.pdf').first()).toBeVisible()
 
     await page.getByRole('tab', { name: '实时辅助' }).click()
-    await expect(page.getByRole('heading', { name: '学习助手' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '七宗罪' })).toBeVisible()
   })
 })

@@ -12,6 +12,7 @@ import {
   Loader2,
   Upload,
   RefreshCw,
+  Trash2,
 } from 'lucide-react'
 import { api, getErrorMessage } from '../../lib/api'
 import { useInterviewStore } from '../../stores/configStore'
@@ -240,6 +241,20 @@ export default function ReviewSessionList({ onViewDetail }: Props) {
     }
   }
 
+  const handleDelete = async (sessionId: number) => {
+    const session = data?.items.find(s => s.id === sessionId)
+    const label = session?.title || session?.company || '这条复盘'
+    if (!window.confirm(`确定删除「${label}」吗？该复盘的问答记录会一并删除，不可恢复。`)) return
+    try {
+      await api.reviewDeleteSession(sessionId)
+      setData(prev => prev ? { ...prev, items: prev.items.filter(s => s.id !== sessionId) } : prev)
+      setToastMessage('复盘已删除')
+      void loadSessions(page, { silent: true })
+    } catch (err) {
+      setToastMessage(getErrorMessage(err, '删除失败'))
+    }
+  }
+
   const handleOpenApplication = useCallback((session: ReviewSession) => {
     if (!session.application?.id) return
     setJobTrackerDeepLink({
@@ -443,6 +458,7 @@ export default function ReviewSessionList({ onViewDetail }: Props) {
                 onViewDetail={onViewDetail}
                 onOpenApplication={handleOpenApplication}
                 onTriggerAnalysis={handleTriggerAnalysis}
+                onDelete={handleDelete}
                 hasGeneratedAnalysis={sessionHasGeneratedAnalysis}
               />
 
@@ -777,6 +793,7 @@ function SessionTable({
   onViewDetail,
   onOpenApplication,
   onTriggerAnalysis,
+  onDelete,
   hasGeneratedAnalysis,
 }: {
   sessions: ReviewSession[]
@@ -787,6 +804,7 @@ function SessionTable({
   onViewDetail: (sessionId: number) => void
   onOpenApplication: (session: ReviewSession) => void
   onTriggerAnalysis: (sessionId: number) => void
+  onDelete: (sessionId: number) => void
   hasGeneratedAnalysis: (session: ReviewSession) => boolean
 }) {
   const groups = buildSessionGroups(sessions, hasGeneratedAnalysis)
@@ -822,6 +840,7 @@ function SessionTable({
                 onViewDetail={onViewDetail}
                 onOpenApplication={onOpenApplication}
                 onTriggerAnalysis={onTriggerAnalysis}
+                onDelete={onDelete}
               />
             ))}
           </div>
@@ -840,6 +859,7 @@ function ReviewTimelineCluster({
   onViewDetail,
   onOpenApplication,
   onTriggerAnalysis,
+  onDelete,
 }: {
   cluster: SessionCluster
   linkedReviewCounts: Map<number, number>
@@ -849,6 +869,7 @@ function ReviewTimelineCluster({
   onViewDetail: (sessionId: number) => void
   onOpenApplication: (session: ReviewSession) => void
   onTriggerAnalysis: (sessionId: number) => void
+  onDelete: (sessionId: number) => void
 }) {
   const timelineCount = cluster.application?.id != null ? linkedReviewCounts.get(cluster.application.id) ?? cluster.items.length : cluster.items.length
   const showTimelineHeader = Boolean(cluster.application?.id) && cluster.items.length > 1
@@ -890,6 +911,7 @@ function ReviewTimelineCluster({
               onViewDetail={onViewDetail}
               onOpenApplication={onOpenApplication}
               onTriggerAnalysis={onTriggerAnalysis}
+              onDelete={onDelete}
             />
           )
         })}
@@ -910,6 +932,7 @@ function ReviewQueueRow({
   onViewDetail,
   onOpenApplication,
   onTriggerAnalysis,
+  onDelete,
 }: {
   session: ReviewSession
   linkedReviewCount: number | null
@@ -922,6 +945,7 @@ function ReviewQueueRow({
   onViewDetail: (sessionId: number) => void
   onOpenApplication: (session: ReviewSession) => void
   onTriggerAnalysis: (sessionId: number) => void
+  onDelete: (sessionId: number) => void
 }) {
   const showLinkedApplication = Boolean(session.application)
   const showScore = session.avg_score != null
@@ -932,7 +956,6 @@ function ReviewQueueRow({
   const timeText = dayjs.unix(Math.floor(session.started_at)).format('MM-DD HH:mm')
   const turnsText = `${session.turn_count}${sourceMeta.unit}`
   const summary = sessionSummary(session)
-  const hasPrimaryTrigger = showTriggerButton || isTriggering
   const linkedApplicationName = `${session.application?.company || '未命名公司'} · ${session.application?.position || '岗位'}`
   const metaParts = [
     showScore ? `${session.avg_score?.toFixed(1)}分` : null,
@@ -959,7 +982,7 @@ function ReviewQueueRow({
       <div className="flex gap-2.5">
         <div className={`hidden w-1 shrink-0 rounded-sm md:block ${sessionRailTone(session.status)}`} />
         <div className="min-w-0 flex-1">
-          <div className={`grid gap-2 ${hasPrimaryTrigger ? 'xl:grid-cols-[minmax(0,1fr)_auto] xl:items-start' : ''}`}>
+          <div className="grid gap-2 xl:grid-cols-[minmax(0,1fr)_auto] xl:items-start">
             <div className="min-w-0">
               <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
                 <h4 className="text-sm font-semibold tracking-tight text-text-primary">{title}</h4>
@@ -1014,34 +1037,46 @@ function ReviewQueueRow({
               ) : null}
             </div>
 
-            {hasPrimaryTrigger ? (
-              <div className="flex flex-wrap items-center gap-2 xl:min-w-[188px] xl:flex-col xl:items-end xl:justify-start">
-                {showTriggerButton ? (
-                  <button
-                    type="button"
-                    onClick={(event) => {
-                      event.stopPropagation()
-                      onTriggerAnalysis(session.id)
-                    }}
-                    className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium ${
-                      session.status === 'analysis_failed'
-                        ? 'border-red-500/20 bg-red-500/10 text-red-500 hover:bg-red-500/15'
-                        : 'border-green-500/20 bg-green-500/10 text-green-500 hover:bg-green-500/15'
-                    }`}
-                  >
-                    {session.status === 'analysis_failed' ? <RotateCw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
-                    {session.status === 'analysis_failed' ? '重试生成' : '生成复盘'}
-                  </button>
-                ) : null}
+            <div className="flex flex-wrap items-center gap-2 xl:min-w-[188px] xl:flex-col xl:items-end xl:justify-start">
+              {showTriggerButton ? (
+                <button
+                  type="button"
+                  onClick={(event) => {
+                    event.stopPropagation()
+                    onTriggerAnalysis(session.id)
+                  }}
+                  className={`inline-flex h-8 items-center gap-1.5 rounded-md border px-3 text-xs font-medium ${
+                    session.status === 'analysis_failed'
+                      ? 'border-red-500/20 bg-red-500/10 text-red-500 hover:bg-red-500/15'
+                      : 'border-green-500/20 bg-green-500/10 text-green-500 hover:bg-green-500/15'
+                  }`}
+                >
+                  {session.status === 'analysis_failed' ? <RotateCw className="h-3.5 w-3.5" /> : <Sparkles className="h-3.5 w-3.5" />}
+                  {session.status === 'analysis_failed' ? '重试生成' : '生成复盘'}
+                </button>
+              ) : null}
 
-                {isTriggering ? (
-                  <span className="inline-flex h-9 items-center gap-1.5 px-2 text-xs text-text-muted">
-                    <Loader2 className="h-3.5 w-3.5 animate-spin" />
-                    提交中
-                  </span>
-                ) : null}
-              </div>
-            ) : null}
+              {isTriggering ? (
+                <span className="inline-flex h-9 items-center gap-1.5 px-2 text-xs text-text-muted">
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  提交中
+                </span>
+              ) : null}
+
+              <button
+                type="button"
+                aria-label={`删除 ${title} 复盘`}
+                title="删除这条复盘"
+                onClick={(event) => {
+                  event.stopPropagation()
+                  onDelete(session.id)
+                }}
+                className="inline-flex h-8 items-center gap-1.5 rounded-md border border-bg-hover px-2.5 text-xs font-medium text-text-muted transition-colors hover:border-red-500/30 hover:bg-red-500/10 hover:text-red-500"
+              >
+                <Trash2 className="h-3.5 w-3.5" />
+                删除
+              </button>
+            </div>
           </div>
         </div>
       </div>

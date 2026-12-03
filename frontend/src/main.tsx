@@ -3,6 +3,7 @@ import ReactDOM from 'react-dom/client'
 import './lib/auth' // 抽取 URL 中的 ?t=<token>(必须先于其他 import 触发副作用)
 import App from './App'
 import InterviewOverlay from './components/InterviewOverlay'
+import LocalCursor from './components/LocalCursor'
 import { markStandalone } from './lib/wsLeader'
 import './index.css'
 
@@ -14,6 +15,7 @@ if (isOverlayView) markStandalone()
 
 ReactDOM.createRoot(document.getElementById('root')!).render(
   <React.StrictMode>
+    <LocalCursor />
     {isOverlayView ? <InterviewOverlay /> : <App />}
   </React.StrictMode>,
 )

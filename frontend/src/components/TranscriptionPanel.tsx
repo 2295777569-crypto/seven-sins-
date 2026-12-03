@@ -4,6 +4,7 @@ import { useInterviewStore } from '@/stores/configStore'
 
 export default function TranscriptionPanel() {
   const transcriptions = useInterviewStore((s) => s.transcriptions)
+  const transcriptionSegmentIds = useInterviewStore((s) => s.transcriptionSegmentIds)
   const isRecording = useInterviewStore((s) => s.isRecording)
   const audioLevel = useInterviewStore((s) => s.audioLevel)
   const isTranscribing = useInterviewStore((s) => s.isTranscribing)
@@ -145,16 +146,27 @@ export default function TranscriptionPanel() {
             )}
           </div>
         ) : (
-          transcriptions.map((text, i) => (
-            <div
-              key={i}
-              className="transcription-item px-3.5 py-2.5 rounded-lg bg-bg-tertiary/40 text-sm leading-relaxed text-text-primary"
-              style={{ animationDelay: `${Math.min(i * 30, 300)}ms` }}
-            >
-              <span className="text-accent-blue/70 font-mono mr-1.5 text-[10px] select-none">{String(i + 1).padStart(2, '0')}</span>
-              {text}
-            </div>
-          ))
+          transcriptions.map((text, i) => {
+            const isPartial = Boolean(transcriptionSegmentIds?.[i])
+            return (
+              <div
+                key={i}
+                className={`transcription-item px-3.5 py-2.5 rounded-lg bg-bg-tertiary/40 text-sm leading-relaxed ${
+                  isPartial ? 'text-text-muted/80' : 'text-text-primary'
+                }`}
+                style={{ animationDelay: `${Math.min(i * 30, 300)}ms` }}
+              >
+                <span className="text-accent-blue/70 font-mono mr-1.5 text-[10px] select-none">{String(i + 1).padStart(2, '0')}</span>
+                {text}
+                {isPartial && (
+                  <span
+                    aria-label="识别中"
+                    className="inline-block w-[7px] h-[0.95em] ml-0.5 align-middle bg-text-muted/70 animate-pulse"
+                  />
+                )}
+              </div>
+            )
+          })
         )}
         {showJumpToLatest && (
           <button

@@ -6,7 +6,24 @@
 """
 
 import os
+import sys
 import tempfile
+from types import SimpleNamespace
+
+# 测试环境可能没有 PortAudio (sounddevice 未安装): 提供最小 stub 满足
+# services/audio.py 的 import 与类注解求值。用真实导入探测, 存在时不污染。
+try:
+    import sounddevice  # noqa: F401
+except ImportError:
+    sys.modules["sounddevice"] = SimpleNamespace(
+        InputStream=object,
+        RawInputStream=object,
+        OutputStream=object,
+        WasapiSettings=object,
+        query_devices=lambda *a, **k: [],
+        query_hostapis=lambda *a, **k: [],
+        default=SimpleNamespace(device=None),
+    )
 
 _TEST_LOG_DIR = os.path.join(tempfile.gettempdir(), "ia-test-logs")
 

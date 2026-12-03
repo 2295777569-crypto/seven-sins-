@@ -174,6 +174,9 @@ class AppConfig(BaseModel):
     silence_threshold: float = 0.01
     # Lower default reduces turn latency after interviewer finishes speaking.
     silence_duration: float = 1.2
+    # 面试官语音流式转写 (stt_provider=doubao): 说话过程中实时推送临时结果,
+    # 句尾立即出最终文本; 关闭后回退为整段识别 (旧行为)。
+    interviewer_streaming_enabled: bool = True
     # 同时生成答案的最大路数（受可用模型数限制）
     max_parallel_answers: int = 2
     # 答案区流式输出时，距底部小于该像素则自动滚到底（调小便于手动上滑回看）
@@ -241,6 +244,17 @@ class AppConfig(BaseModel):
     kb_max_upload_bytes: int = 20 * 1024 * 1024
     kb_recent_hits_capacity: int = 50
     kb_asr_min_query_chars: int = 6
+    # --- 混合检索 (FTS5 关键词 + 本地向量 + 重排) ---
+    kb_embedding_enabled: bool = False
+    kb_embedding_model: str = "BAAI/bge-large-zh-v1.5"
+    kb_rerank_model: str = "BAAI/bge-reranker-v2-m3"
+    kb_hybrid_enabled: bool = False
+    kb_hybrid_modes: list[str] = Field(default_factory=lambda: ["manual_text"])
+    kb_rerank_enabled: bool = True
+    kb_hybrid_deadline_ms: int = 3000
+    kb_embedding_threads: int = 0
+    # 嵌入截断长度 (token): 800 字中文 chunk 约 800 token, 512 截尾; 调小可显著加速向量化
+    kb_embedding_max_tokens: int = 512
 
     # --- Review (面试复盘) ---
     review_enabled: bool = False
@@ -337,6 +351,11 @@ class AppConfig(BaseModel):
                     self.active_model = i
                     break
         self.review_model_index = max(0, min(int(self.review_model_index), len(self.models) - 1))
+        self.kb_hybrid_deadline_ms = max(10, min(5000, int(self.kb_hybrid_deadline_ms or 3000)))
+        self.kb_embedding_threads = max(0, min(64, int(self.kb_embedding_threads or 0)))
+        self.kb_embedding_max_tokens = max(64, min(512, int(self.kb_embedding_max_tokens or 512)))
+        self.kb_embedding_model = (self.kb_embedding_model or "").strip()
+        self.kb_rerank_model = (self.kb_rerank_model or "").strip()
         return self
 
     def get_active_model(self) -> ModelConfig:

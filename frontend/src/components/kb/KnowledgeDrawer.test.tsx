@@ -56,6 +56,7 @@ describe('KnowledgeDrawer refresh', () => {
     localStorage.clear()
     useKbStore.setState({
       drawerOpen: true,
+      viewerPath: null,
       status: null,
       docs: [],
       recentHits: [],
@@ -63,6 +64,13 @@ describe('KnowledgeDrawer refresh', () => {
     apiMock.kbStatus.mockResolvedValue(status)
     apiMock.kbDocs.mockResolvedValue({ items: [] })
     apiMock.kbHitsRecent.mockResolvedValue({ items: [] })
+  })
+
+  it('does not close the drawer on Escape while the doc viewer is open', () => {
+    useKbStore.setState({ viewerPath: 'x.md' })
+    render(<KnowledgeDrawer />)
+    fireEvent.keyDown(document, { key: 'Escape' })
+    expect(useKbStore.getState().drawerOpen).toBe(true)
   })
 
   it('queues child refreshes once while the drawer refresh is already pending', async () => {

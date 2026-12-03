@@ -551,6 +551,33 @@ def update_session_info(
         sync_application_todos_for_session(session_id)
 
 
+def delete_session(session_id: int) -> bool:
+    """删除一个复盘会话及其关联数据（问答 turns / 看板 todo）。
+
+    返回 True 表示确实删除了一行；False 表示会话不存在。
+    注：profile_snapshots 是全局画像快照，不按会话关联，故不在删除范围内。
+    """
+    detail = get_session_detail(session_id)
+    if not detail:
+        return False
+
+    # 先清理求职看板里由该会话生成的 todo，避免留下悬空待办
+    application_id = detail.get("application_id")
+    if application_id is not None:
+        try:
+            _remove_review_todos_from_application(session_id, int(application_id))
+        except Exception:
+            pass
+
+    with _db_lock:
+        conn = _conn()
+        conn.execute("DELETE FROM review_turns WHERE session_id = ?", (session_id,))
+        conn.execute("DELETE FROM review_sessions WHERE id = ?", (session_id,))
+        conn.commit()
+        conn.close()
+    return True
+
+
 def _patch_review_session_fields(
     session_id: int,
     *,

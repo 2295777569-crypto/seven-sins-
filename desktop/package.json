@@ -1,8 +1,8 @@
 {
-  "name": "interview-assistant-desktop",
+  "name": "seven-sins-desktop",
   "version": "1.0.3",
-  "description": "智能面试学习辅助助手 - Electron 桌面端",
-  "appDisplayName": "智能面试学习辅助助手",
+  "description": "七宗罪 - Electron 桌面端",
+  "appDisplayName": "七宗罪",
   "main": "main.js",
   "author": "walnut233",
   "license": "CC-BY-NC-4.0",

@@ -26,7 +26,7 @@ test.describe('@visual main pages', () => {
 
   test('assist page', async ({ page }) => {
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: '学习助手' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '七宗罪' })).toBeVisible()
     await page.waitForTimeout(500)
     await expect(page).toHaveScreenshot('assist.png', { fullPage: false, timeout: 30_000 })
   })

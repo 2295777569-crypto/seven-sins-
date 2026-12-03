@@ -1,4 +1,5 @@
 import type { OverlayStatePayload } from '@/lib/interviewOverlay'
+import type { IntroHintPayload } from '@/stores/introHintStore'
 
 export {}
 
@@ -18,6 +19,7 @@ declare global {
       toggleContentProtection: () => Promise<boolean>
       getWindowState: () => Promise<{ alwaysOnTop: boolean; contentProtection: boolean; visible: boolean; maximized: boolean }>
       syncOverlayWindow?: (payload: Partial<OverlayStatePayload> & { visible?: boolean }) => Promise<{ ok: boolean; visible: boolean }>
+      syncIntroHint?: (payload: IntroHintPayload | null) => Promise<{ ok: boolean }>
       resizeOverlayWindow?: (payload: { width?: number; height?: number }) => Promise<{ ok: boolean; width?: number; height?: number; skipped?: boolean }>
       setShortcutsSuspended?: (on: boolean) => Promise<{ ok: boolean; suspended: boolean }>
       destroyOverlay?: () => Promise<{ ok: boolean }>
@@ -26,9 +28,11 @@ declare global {
       overlayDragEnd?: () => void
       getOverlayState?: () => Promise<(OverlayStatePayload & { visible: boolean }) | null>
       onOverlayState?: (callback: (payload: OverlayStatePayload) => void) => (() => void)
+      onIntroHint?: (callback: (payload: IntroHintPayload | null) => void) => (() => void)
       onShortcuts?: (callback: (payload: Record<string, Record<string, unknown>> | undefined) => void) => (() => void)
       onFocusTabCommand?: (callback: (direction: 'prev' | 'next') => void) => (() => void)
       onOverlayQuestionCommand?: (callback: (direction: 'prev' | 'next') => void) => (() => void)
+      onDocViewerToggle?: (callback: () => void) => (() => void)
       onDesktopToast?: (callback: (payload: { message: string; level?: 'info' | 'success' | 'warn' | 'error' } | string) => void) => (() => void)
       onConfigUpdated?: (callback: (payload: Record<string, unknown>) => void) => (() => void)
       removeOverlayStateListener?: (listener?: (...args: unknown[]) => void) => void

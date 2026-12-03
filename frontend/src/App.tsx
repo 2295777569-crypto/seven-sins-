@@ -5,6 +5,7 @@ import { useInterviewStore, type AppConfig } from '@/stores/configStore'
 import { useUiPrefsStore } from '@/stores/uiPrefsStore'
 import { useShortcutsStore } from '@/stores/shortcutsStore'
 import { useInterviewWS } from '@/hooks/useInterviewWS'
+import { useIntroHint } from '@/hooks/useIntroHint'
 import { useAppBootstrap } from '@/hooks/useAppBootstrap'
 import { useOverlayWindowSync } from '@/hooks/useOverlayWindowSync'
 import { useAssistSplit } from '@/hooks/useAssistSplit'
@@ -17,9 +18,11 @@ import SettingsDrawer from '@/components/SettingsDrawer'
 import SessionSettingsPopover from '@/components/SessionSettingsPopover'
 import KnowledgeButton from '@/components/kb/KnowledgeButton'
 import KnowledgeDrawer from '@/components/kb/KnowledgeDrawer'
+import DocViewer from '@/components/kb/DocViewer'
 import { AppToastStack } from '@/components/app/AppToastStack'
 import { InitErrorScreen } from '@/components/app/InitErrorScreen'
 import { ModelPriorityDropdown } from '@/components/app/ModelPriorityDropdown'
+const IntroScript = lazy(() => import('@/components/intro/IntroScript'))
 const ReviewMode = lazy(() => import('@/components/ReviewMode'))
 const KnowledgeMap = lazy(() => import('@/components/KnowledgeMap'))
 const ResumeOptimizer = lazy(() => import('@/components/ResumeOptimizer'))
@@ -27,6 +30,7 @@ const JobTracker = lazy(() => import('@/components/JobTracker'))
 
 const APP_MODE_TABS = [
   ['assist', '实时辅助'],
+  ['intro', '介绍稿'],
   ['review', '面试复盘'],
   ['knowledge', '能力分析'],
   ['resume-opt', '简历优化'],
@@ -35,6 +39,7 @@ const APP_MODE_TABS = [
 
 export default function App() {
   useInterviewWS()
+  useIntroHint()
   // 精确订阅, 避免 store 任意字段变化(LLM token 流式 / toast 等)触发 App 重渲染
   const { config, toggleSettings, openModelsDrawer } = useInterviewStore(
     useShallow((s) => ({
@@ -276,7 +281,7 @@ export default function App() {
             <div className="w-7 h-7 rounded-lg bg-gradient-to-br from-accent-blue/20 to-accent-blue/5 flex items-center justify-center border border-accent-blue/10">
               <span className="text-sm">🎙️</span>
             </div>
-            <h1 className="text-sm font-bold hidden lg:block flex-shrink-0 tracking-tight">学习助手</h1>
+            <h1 className="text-sm font-bold hidden lg:block flex-shrink-0 tracking-tight">七宗罪</h1>
           </div>
 
           <div className="hidden overflow-x-auto bg-bg-tertiary/60 rounded-xl p-0.5 ml-1 border border-bg-hover/30 scrollbar-none md:flex" role="tablist" aria-label="功能模块">
@@ -545,6 +550,13 @@ export default function App() {
         </>
       )}
 
+      {/* ── Introduction Scripts ── */}
+      {appMode === 'intro' && (
+        <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-text-muted">加载介绍稿中…</div>}>
+          <IntroScript />
+        </Suspense>
+      )}
+
       {/* ── Review Mode ── */}
       {appMode === 'review' && (
         <Suspense fallback={<div className="flex-1 flex items-center justify-center text-sm text-text-muted">加载面试复盘中…</div>}>
@@ -582,6 +594,7 @@ export default function App() {
 
       <SettingsDrawer />
       <KnowledgeDrawer />
+      <DocViewer />
     </div>
   )
 }

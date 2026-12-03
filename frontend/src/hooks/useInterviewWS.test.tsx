@@ -362,4 +362,28 @@ describe('useInterviewWS', () => {
     expect(state.resumeOptResult).toBe('后台分析完成')
     expect(state.resumeOptLoading).toBe(false)
   })
+
+  it('tracks streaming partials and replaces them when the final transcription lands', () => {
+    useInterviewStore.setState({ transcriptions: [], transcriptionSegmentIds: [] } as any)
+    render(<Harness />)
+    const ws = FakeWebSocket.instances[0]
+
+    act(() => {
+      ws.emitOpen()
+      ws.emitMessage({ type: 'transcription_partial', text: 'Kafka 如何', segment_id: 'istream-1' })
+      ws.emitMessage({ type: 'transcription_partial', text: 'Kafka 如何保证', segment_id: 'istream-1' })
+    })
+
+    let state = useInterviewStore.getState()
+    expect(state.transcriptions).toEqual(['Kafka 如何保证'])
+    expect(state.transcriptionSegmentIds).toEqual(['istream-1'])
+
+    act(() => {
+      ws.emitMessage({ type: 'transcription', text: 'Kafka 如何保证顺序' })
+    })
+
+    state = useInterviewStore.getState()
+    expect(state.transcriptions).toEqual(['Kafka 如何保证顺序'])
+    expect(state.transcriptionSegmentIds).toEqual([null])
+  })
 })

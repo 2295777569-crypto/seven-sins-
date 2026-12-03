@@ -66,7 +66,10 @@ export default function KnowledgeDrawer() {
     if (!open) return
     void refresh()
     const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setOpen(false)
+      if (e.key === 'Escape') {
+        if (useKbStore.getState().viewerPath) return // DocViewer 自己处理 Escape
+        setOpen(false)
+      }
     }
     document.addEventListener('keydown', onKey)
     return () => document.removeEventListener('keydown', onKey)

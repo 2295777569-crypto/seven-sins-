@@ -123,6 +123,15 @@ export interface KBHit {
   origin: KBOrigin
   score: number
   excerpt: string
+  source?: 'fts' | 'vector' | null
+  rerank_score?: number | null
+}
+
+export interface KBSearchInfo {
+  hybrid?: boolean
+  reranked?: boolean
+  fts_hits?: number
+  vector_hits?: number
 }
 
 export interface KBDoc {
@@ -137,6 +146,10 @@ export interface KBDoc {
   chunk_count: number
 }
 
+export interface KBDocFull extends KBDoc {
+  text: string
+}
+
 export interface KBStatus {
   enabled: boolean
   trigger_modes: string[]
@@ -145,8 +158,22 @@ export interface KBStatus {
   asr_deadline_ms: number
   total_docs: number
   total_chunks: number
+  total_vectors?: number
   last_mtime: number
-  deps: { docx: boolean; pdf: boolean; ocr: boolean; vision: boolean }
+  deps: {
+    docx: boolean
+    pdf: boolean
+    ocr: boolean
+    vision: boolean
+    embedding?: boolean
+    reranker?: boolean
+  }
+  vector_backfill?: {
+    running: boolean
+    done: number
+    total: number
+    current: string
+  }
 }
 
 export interface KBRecentHit {
@@ -335,6 +362,8 @@ export const api = {
     request(`/api/review/sessions/${sessionId}`),
   reviewUpdateSession: (sessionId: number, data: { title?: string; company?: string; role?: string; application_id?: number | null }) =>
     request(`/api/review/sessions/${sessionId}`, { method: 'PATCH', body: JSON.stringify(data) }),
+  reviewDeleteSession: (sessionId: number) =>
+    request<{ success: boolean; session_id: number }>(`/api/review/sessions/${sessionId}`, { method: 'DELETE' }),
   reviewTriggerAnalysis: (sessionId: number) =>
     request<{ status: string; message: string }>(`/api/review/sessions/${sessionId}/generate`, { method: 'POST', body: '{}' }),
   reviewCreateManual: (data: { transcript: string; title?: string; company?: string; role?: string; analyze?: boolean }) =>
@@ -411,12 +440,24 @@ export const api = {
 
   // Knowledge Base
   kbStatus: () => request<KBStatus>('/api/kb/status'),
-  kbDocs: (limit?: number) =>
-    request<{ items: KBDoc[] }>(`/api/kb/docs${limit ? `?limit=${limit}` : ''}`),
-  kbSearch: (query: string, k = 4, min_score = 0) =>
-    request<{ hits: KBHit[] }>('/api/kb/search', {
+  kbDocs: (limit?: number, pathPrefix?: string) => {
+    const params = new URLSearchParams()
+    if (limit != null) params.set('limit', String(limit))
+    if (pathPrefix) params.set('path_prefix', pathPrefix)
+    const query = params.toString()
+    return request<{ items: KBDoc[] }>(`/api/kb/docs${query ? `?${query}` : ''}`)
+  },
+  kbDoc: (path: string, pathPrefix?: string) => {
+    const params = new URLSearchParams({ path })
+    if (pathPrefix) params.set('path_prefix', pathPrefix)
+    return request<KBDocFull>(`/api/kb/doc?${params.toString()}`)
+  },
+  kbDocRaw: (path: string) =>
+    request<{ path: string; text: string }>(`/api/kb/doc/raw?path=${encodeURIComponent(path)}`),
+  kbSearch: (query: string, k = 4, min_score = 0, pathPrefix?: string) =>
+    request<{ hits: KBHit[]; search_info?: KBSearchInfo }>('/api/kb/search', {
       method: 'POST',
-      body: JSON.stringify({ query, k, min_score }),
+      body: JSON.stringify({ query, k, min_score, ...(pathPrefix ? { path_prefix: pathPrefix } : {}) }),
     }),
   kbHitsRecent: (limit = 50) =>
     request<{ items: KBRecentHit[] }>(`/api/kb/hits/recent?limit=${limit}`),
@@ -431,6 +472,31 @@ export const api = {
     const headers: Record<string, string> = {}
     if (token) headers.Authorization = `Bearer ${token}`
     const res = await fetchBackend(buildApiUrl('/api/kb/upload'), { method: 'POST', body: fd, headers })
+    if (!res.ok) {
+      throw new Error(await buildResponseErrorMessage(res, '上传失败'))
+    }
+    return res.json()
+  },
+
+  // Introduction scripts (isolated under intro-script/)
+  introDocs: (limit = 100) =>
+    request<{ items: KBDoc[] }>(`/api/kb/intro-docs?limit=${limit}`),
+  introDoc: (path: string) =>
+    request<KBDocFull>(`/api/kb/intro-doc?path=${encodeURIComponent(path)}`),
+  introSearch: (query: string, k = 3, deadlineMs = 120) =>
+    request<{ hits: KBHit[] }>('/api/kb/intro-search', {
+      method: 'POST',
+      body: JSON.stringify({ query, k, deadline_ms: deadlineMs }),
+    }),
+  introDelete: (path: string) =>
+    request<{ ok: boolean }>(`/api/kb/intro-docs?path=${encodeURIComponent(path)}`, { method: 'DELETE' }),
+  introUpload: async (file: File): Promise<{ path: string; size: number }> => {
+    const fd = new FormData()
+    fd.append('file', file)
+    const token = getAuthToken()
+    const headers: Record<string, string> = {}
+    if (token) headers.Authorization = `Bearer ${token}`
+    const res = await fetchBackend(buildApiUrl('/api/kb/intro-upload'), { method: 'POST', body: fd, headers })
     if (!res.ok) {
       throw new Error(await buildResponseErrorMessage(res, '上传失败'))
     }

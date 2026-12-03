@@ -1927,3 +1927,21 @@ def test_exam_preflight_worker_events_do_not_pollute_session(monkeypatch: pytest
     session = get_session()
     assert session.qa_pairs == []
     assert session.conversation_history == []
+
+
+def test_new_resume_cues_match_project_pointing_questions():
+    """项目指向类问法 (不含"简历"字样) 也应纳入简历上下文, 避免答错项目。"""
+    for q in (
+        "你在XX项目里负责什么",
+        "那这个项目里容灾怎么做的",
+        "你做过网关限流吗",
+        "你负责过哪些模块",
+        "这个项目当时多少人",
+        "上一家公司你负责什么",
+    ):
+        assert answer_worker._question_explicitly_requests_resume_context(q), q
+
+    # 否定类仍拒绝
+    assert not answer_worker._question_explicitly_requests_resume_context(
+        "不要结合项目，就讲概念"
+    )

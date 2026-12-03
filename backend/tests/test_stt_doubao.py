@@ -176,3 +176,135 @@ def test_transcribe_returns_immediately_on_server_last_frame(monkeypatch):
     for i, frame in enumerate(audio_frames[:-1]):
         assert frame[1] == 0x21
         assert struct.unpack(">i", frame[4:8])[0] == 2 + i
+
+
+# ---------------------------------------------------------------------------
+# 流式会话 (DoubaoStreamSession)
+# ---------------------------------------------------------------------------
+
+def _stream_setup(monkeypatch):
+    import queue as _queue
+    import threading as _threading
+
+    calls = {"sent": [], "close": 0, "ws": None}
+
+    class FakeWebSocket:
+        def __init__(self):
+            self.q = _queue.Queue()
+
+        def send_binary(self, frame):
+            calls["sent"].append(frame)
+
+        def settimeout(self, _timeout):
+            pass
+
+        def recv(self):
+            try:
+                return self.q.get(timeout=0.2)
+            except _queue.Empty:
+                raise TimeoutError("poll")
+
+        def close(self):
+            calls["close"] += 1
+
+        def push(self, frame):
+            self.q.put(frame)
+
+    def fake_create_connection(*_a, **_k):
+        calls["ws"] = FakeWebSocket()
+        return calls["ws"]
+
+    monkeypatch.setattr(
+        engines,
+        "websocket",
+        SimpleNamespace(create_connection=fake_create_connection),
+    )
+    return DoubaoSTT(api_key="sk-test"), calls
+
+
+def _wait_until(cond, timeout=2.0) -> bool:
+    import time
+
+    deadline = time.monotonic() + timeout
+    while time.monotonic() < deadline:
+        if cond():
+            return True
+        time.sleep(0.02)
+    return False
+
+
+def test_stream_session_feeds_incremental_frames_and_finishes(monkeypatch):
+    import threading
+
+    engine, calls = _stream_setup(monkeypatch)
+    stream = engine.open_stream(language="zh-CN")
+
+    # 构造时先发全量请求帧 (seq=1)
+    assert calls["sent"][0][1] == 0x11
+    assert struct.unpack(">i", calls["sent"][0][4:8])[0] == 1
+
+    # 增量喂音频: 4800 样本 → 1 帧 + 残留; 补 1600 样本 → 第 2 帧
+    stream.feed(np.zeros(4800, dtype=np.float32))
+    stream.feed(np.zeros(1600, dtype=np.float32))
+    audio_frames = calls["sent"][1:]
+    assert len(audio_frames) == 2
+    assert [struct.unpack(">i", f[4:8])[0] for f in audio_frames] == [2, 3]
+    assert all(f[1] == 0x21 for f in audio_frames)
+
+    # 中间结果帧更新 latest_partial
+    calls["ws"].push(_server_text_frame("大家好", with_sequence=True, is_last=False))
+    assert _wait_until(lambda: stream.latest_partial == "大家好")
+
+    # finish: 发负序号结束帧, 等服务端终稿
+    result = {}
+    t = threading.Thread(target=lambda: result.setdefault("text", stream.finish(timeout=2.0)))
+    t.start()
+    assert _wait_until(lambda: any(f[1] == 0x23 for f in calls["sent"]))
+    last_frame = [f for f in calls["sent"] if f[1] == 0x23][-1]
+    assert struct.unpack(">i", last_frame[4:8])[0] < 0
+    calls["ws"].push(_server_text_frame("大家好 今天", with_sequence=True, is_last=True))
+    t.join(timeout=2)
+    assert not t.is_alive()
+    assert result["text"] == "大家好 今天"
+    assert calls["close"] >= 1
+
+
+def test_stream_session_finish_flushes_residual_partial_frame(monkeypatch):
+    import threading
+
+    engine, calls = _stream_setup(monkeypatch)
+    stream = engine.open_stream()
+    stream.feed(np.zeros(1000, dtype=np.float32))  # 2000 字节, 不足一帧 → 残留
+    assert len(calls["sent"]) == 1  # 只有全量请求
+
+    result = {}
+    t = threading.Thread(target=lambda: result.setdefault("text", stream.finish(timeout=2.0)))
+    t.start()
+    assert _wait_until(lambda: any(f[1] == 0x23 for f in calls["sent"]))
+    last_frame = [f for f in calls["sent"] if f[1] == 0x23][-1]
+    assert len(gzip.decompress(last_frame[12:])) == 2000
+
+    calls["ws"].push(_server_text_frame("终稿", with_sequence=True, is_last=True))
+    t.join(timeout=2)
+    assert result["text"] == "终稿"
+
+
+def test_stream_session_error_frame_raises_on_finish(monkeypatch):
+    engine, calls = _stream_setup(monkeypatch)
+    stream = engine.open_stream()
+    calls["ws"].push(bytes([0x00, 0xF0, 0x00, 0x00]))  # MSG_ERROR 帧
+    assert _wait_until(lambda: stream.has_error)
+    with pytest.raises(RuntimeError):
+        stream.finish(timeout=2.0)
+    assert calls["close"] >= 1
+
+
+def test_stream_session_abort_closes_ws_and_stops_reader(monkeypatch):
+    engine, calls = _stream_setup(monkeypatch)
+    stream = engine.open_stream()
+    stream.abort()
+    assert _wait_until(lambda: calls["close"] >= 1)
+    # 幂等
+    stream.abort()
+    stream.feed(np.zeros(3200, dtype=np.float32))  # closed 后 no-op
+    assert len(calls["sent"]) == 1

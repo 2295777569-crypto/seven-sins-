@@ -97,6 +97,34 @@ def test_append_transcription_fragment_broadcasts_and_feeds_auto_detect_when_unm
     assert state.pending_group.utterances == ["Kafka 如何保证顺序"]
 
 
+def test_append_transcription_fragment_force_flush_tail_flushes_immediately():
+    broadcasts: list[dict] = []
+    state = AssistAsrStateMachine(
+        broadcast=broadcasts.append,
+        submit_answer_task=lambda _task: True,
+        begin_asr_turn=lambda: 1,
+        record_asr_turn=lambda _now: None,
+        is_high_churn_submission=lambda _cfg, _now: False,
+        logger=_Logger(),
+        clock=lambda: 10.0,
+    )
+    session = reset_session()
+
+    cfg = _cfg(assist_transcription_merge_gap_sec=2.0)
+    # 第一段: 普通追加, 有 merge gap 不立即发布
+    state.append_transcription_fragment(cfg, session, "第一句", now_mono=1.0)
+    assert broadcasts == []
+    assert state.merge_parts == ["第一句"]
+
+    # 第二段: force_flush_tail → 立即合并发布 (单次广播, 不双发)
+    state.append_transcription_fragment(
+        cfg, session, "第二句", now_mono=1.5, force_flush_tail=True
+    )
+    assert broadcasts == [{"type": "transcription", "text": "第一句第二句"}]
+    assert session.transcription_history == ["第一句第二句"]
+    assert state.merge_parts == []
+
+
 def test_constraint_tail_is_merged_with_previous_question_before_fast_confirm():
     submitted: list[tuple] = []
     state = AssistAsrStateMachine(

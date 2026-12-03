@@ -56,6 +56,8 @@ export interface InterviewSliceState {
   audioLevel: number
   isTranscribing: boolean
   transcriptions: string[]
+  /** 与 transcriptions 平行的 segment 标记; 非 null 表示该条是流式临时结果。 */
+  transcriptionSegmentIds: Array<string | null>
   candidateTranscriptions: string[]
   qaPairs: QAPair[]
   streamingIds: string[]
@@ -68,6 +70,7 @@ export interface InterviewSliceActions {
   setAudioLevel: (v: number) => void
   setTranscribing: (v: boolean) => void
   addTranscription: (text: string) => void
+  addTranscriptionPartial: (text: string, meta?: { segmentId?: string }) => void
   addCandidateTranscription: (text: string, meta?: { segmentId?: string; isFinal?: boolean }) => void
   startAnswer: (
     id: string,
@@ -100,6 +103,7 @@ export const createInterviewSlice: StateCreator<RootState, [], [], InterviewSlic
   audioLevel: 0,
   isTranscribing: false,
   transcriptions: [],
+  transcriptionSegmentIds: [],
   candidateTranscriptions: [],
   qaPairs: [],
   streamingIds: [],
@@ -109,9 +113,46 @@ export const createInterviewSlice: StateCreator<RootState, [], [], InterviewSlic
   setPaused: (v) => set({ isPaused: v }),
   setAudioLevel: (v) => set({ audioLevel: v }),
   setTranscribing: (v) => set({ isTranscribing: v }),
-  addTranscription: (text) => set((s) => ({
-    transcriptions: takeTail([...s.transcriptions, text], MAX_TRANSCRIPTIONS),
-  })),
+  addTranscription: (text) =>
+    set((s) => {
+      const ids = s.transcriptionSegmentIds ?? []
+      const provIndex = ids.findIndex((id) => id !== null)
+      if (provIndex >= 0 && provIndex < s.transcriptions.length) {
+        // 终稿替换最早的临时条目 (ASR 滞后时下一句的部分结果可能已在屏上)
+        const next = [...s.transcriptions]
+        next[provIndex] = text
+        const nextIds = [...ids]
+        nextIds[provIndex] = null
+        return { transcriptions: next, transcriptionSegmentIds: nextIds }
+      }
+      const next = [...s.transcriptions, text]
+      const nextIds = [...ids, null]
+      const overflow = Math.max(0, next.length - MAX_TRANSCRIPTIONS)
+      return {
+        transcriptions: overflow > 0 ? next.slice(overflow) : next,
+        transcriptionSegmentIds: overflow > 0 ? nextIds.slice(overflow) : nextIds,
+      }
+    }),
+  addTranscriptionPartial: (text, meta) =>
+    set((s) => {
+      const segmentId = meta?.segmentId || null
+      const ids = s.transcriptionSegmentIds ?? []
+      if (segmentId) {
+        const existingIndex = ids.lastIndexOf(segmentId)
+        if (existingIndex >= 0 && existingIndex < s.transcriptions.length) {
+          const next = [...s.transcriptions]
+          next[existingIndex] = text
+          return { transcriptions: next, transcriptionSegmentIds: ids }
+        }
+      }
+      const next = [...s.transcriptions, text]
+      const nextIds = [...ids, segmentId]
+      const overflow = Math.max(0, next.length - MAX_TRANSCRIPTIONS)
+      return {
+        transcriptions: overflow > 0 ? next.slice(overflow) : next,
+        transcriptionSegmentIds: overflow > 0 ? nextIds.slice(overflow) : nextIds,
+      }
+    }),
   addCandidateTranscription: (text, meta) => set((s) => {
     const segmentId = meta?.segmentId || null
     if (segmentId) {
@@ -300,8 +341,10 @@ export const createInterviewSlice: StateCreator<RootState, [], [], InterviewSlic
       clearTimeout(_chunkFlushTimer)
       _chunkFlushTimer = null
     }
+    const restoredTranscriptions = takeTail((data.transcriptions ?? []) as string[], MAX_TRANSCRIPTIONS)
     set({
-      transcriptions: takeTail(data.transcriptions ?? [], MAX_TRANSCRIPTIONS),
+      transcriptions: restoredTranscriptions,
+      transcriptionSegmentIds: Array<string | null>(restoredTranscriptions.length).fill(null),
       candidateTranscriptions: restoredCandidateTranscriptions,
       qaPairs: (data.qa_pairs ?? []).map(
         (qa: Partial<QAPair> & { id: string; question: string; answer: string }) => {
@@ -338,6 +381,7 @@ export const createInterviewSlice: StateCreator<RootState, [], [], InterviewSlic
     }
     set({
       transcriptions: [],
+      transcriptionSegmentIds: [],
       candidateTranscriptions: [],
       qaPairs: [],
       currentStreamingId: null,

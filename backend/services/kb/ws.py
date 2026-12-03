@@ -35,6 +35,8 @@ def build_kb_hits_payload(
                 "origin": h.origin,
                 "score": float(h.score),
                 "excerpt": h.excerpt(int(excerpt_chars)),
+                "source": h.source,
+                "rerank_score": h.rerank_score,
             }
             for h in hit_list
         ],

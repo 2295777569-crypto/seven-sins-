@@ -1,4 +1,4 @@
-# API 密钥与模型配置
+# 七宗罪 · API 密钥与模型配置
 
 本助手使用 **OpenAI 兼容** 的 Chat Completions API，任一兼容该格式的服务均可接入。
 

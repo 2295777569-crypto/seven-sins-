@@ -22,6 +22,8 @@ def setup_kb(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "kb_dir", str(kb_dir), raising=False)
     monkeypatch.setattr(cfg, "kb_db_path", str(db), raising=False)
     monkeypatch.setattr(cfg, "kb_cache_dir", str(tmp_path / "kb_cache"), raising=False)
+    # 隔离真实 config.json 的嵌入开关: 本文件测的是索引结构而非向量化
+    monkeypatch.setattr(cfg, "kb_embedding_enabled", False, raising=False)
 
     from services.kb import indexer
     indexer.reset()

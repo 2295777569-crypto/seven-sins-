@@ -96,5 +96,17 @@
   "kb_vision_caption_enabled": false,
   "kb_max_upload_bytes": 20971520,
   "kb_recent_hits_capacity": 50,
-  "kb_asr_min_query_chars": 6
+  "kb_asr_min_query_chars": 6,
+  "kb_embedding_enabled": false,
+  "kb_embedding_model": "BAAI/bge-large-zh-v1.5",
+  "kb_rerank_model": "BAAI/bge-reranker-v2-m3",
+  "kb_hybrid_enabled": false,
+  "kb_hybrid_modes": [
+    "manual_text"
+  ],
+  "kb_rerank_enabled": true,
+  "kb_hybrid_deadline_ms": 3000,
+  "kb_embedding_threads": 0,
+  "kb_embedding_max_tokens": 512,
+  "interviewer_streaming_enabled": true
 }

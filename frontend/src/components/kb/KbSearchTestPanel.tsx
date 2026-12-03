@@ -16,6 +16,16 @@ const ORIGIN_COLOR: Record<string, string> = {
   mixed: 'border-blue-500/40 bg-blue-500/10 text-blue-400',
 }
 
+const SOURCE_LABEL: Record<string, string> = {
+  fts: '关键词',
+  vector: '向量',
+}
+
+const SOURCE_COLOR: Record<string, string> = {
+  fts: 'border-sky-500/40 bg-sky-500/10 text-sky-400',
+  vector: 'border-emerald-500/40 bg-emerald-500/10 text-emerald-400',
+}
+
 export default function KbSearchTestPanel() {
   const [q, setQ] = useState('')
   const [k, setK] = useState(4)
@@ -123,7 +133,19 @@ export default function KbSearchTestPanel() {
               >
                 {ORIGIN_LABEL[h.origin] ?? h.origin}
               </span>
+              {h.source && (
+                <span
+                  className={`text-[9px] px-1 py-0 rounded border ${SOURCE_COLOR[h.source]}`}
+                >
+                  {SOURCE_LABEL[h.source]}
+                </span>
+              )}
               <span className="text-[10px] text-text-muted">score {h.score.toFixed(2)}</span>
+              {h.rerank_score != null && (
+                <span className="text-[10px] text-text-muted">
+                  rerank {h.rerank_score.toFixed(3)}
+                </span>
+              )}
             </div>
             <div className="text-[10px] text-text-muted truncate mb-1">
               {h.path}

@@ -73,7 +73,7 @@ function loadAppDisplayName() {
   if (pkg.appDisplayName && String(pkg.appDisplayName).trim()) {
     return String(pkg.appDisplayName).trim();
   }
-  return '学习助手';
+  return '七宗罪';
 }
 
 const APP_DISPLAY_NAME = loadAppDisplayName();
@@ -105,6 +105,7 @@ let overlayAutoResizeUntil = 0;
 let overlayPositionSaveTimer = null;
 let overlayPositionSaveForce = false;
 let overlayToggleBlockedUntil = 0;
+let docViewerToggleBlockedUntil = 0;
 let lastOverlayState = {
   initialized: false,
   enabled: false,
@@ -120,6 +121,7 @@ let lastOverlayState = {
   promptAutoFollow: false,
   maxLines: 0,
 };
+let lastIntroHint = null;
 
 const OVERLAY_PRESET = { width: 480, height: 320, minWidth: 300, minHeight: 100, resizable: true };
 const PROMPT_OVERLAY_MIN_SIZE = { width: 180, height: 72 };
@@ -335,8 +337,21 @@ function waitForServer(timeout = 40000) {
   });
 }
 
+function resolveSourcePython() {
+  if (process.platform === 'win32') {
+    const venvPython = path.join(ROOT, '.venv', 'Scripts', 'python.exe');
+    if (fs.existsSync(venvPython)) return venvPython;
+    return 'python';
+  }
+  const venvPython = path.join(ROOT, '.venv', 'bin', 'python');
+  if (fs.existsSync(venvPython)) return venvPython;
+  return 'python3';
+}
+
 function startPythonBackend() {
-  let python = process.platform === 'win32' ? 'python' : 'python3';
+  let python = app.isPackaged
+    ? path.join(ROOT, 'python', 'python.exe')
+    : resolveSourcePython();
   let args = [
     path.join(ROOT, 'start.py'),
     '--mode', 'network',
@@ -345,7 +360,6 @@ function startPythonBackend() {
   ];
   const env = { ...process.env };
   if (app.isPackaged) {
-    python = path.join(ROOT, 'python', 'python.exe');
     args = ['-I', '-B', '-u', path.join(ROOT, 'backend-entry.py'), String(PORT)];
     const userDir = app.getPath('userData');
     const dataRoot = path.join(userDir, 'backend');
@@ -523,6 +537,9 @@ function createOverlayWindow() {
     overlayWindow.setFocusable(false);
     if (lastOverlayState) {
       overlayWindow.webContents.send('overlay-state', lastOverlayState);
+    }
+    if (lastIntroHint) {
+      overlayWindow.webContents.send('intro-hint', lastIntroHint);
     }
     setTimeout(() => {
       if (!overlayWindow || overlayWindow.isDestroyed()) return;
@@ -747,13 +764,8 @@ function createTray() {
   tray.on('double-click', () => { mainWindow?.show(); mainWindow?.focus(); });
 }
 
-function isFocusOverlayActive() {
-  const mode = lastOverlayState?.mode || (lastOverlayState?.showBg === false ? 'prompt' : 'glass');
-  return Boolean(lastOverlayState?.visible) && mode === 'focus';
-}
-
 function isOverlayShortcutActive(action) {
-  if (FOCUS_OVERLAY_SHORTCUT_ACTIONS.has(action)) return isFocusOverlayActive();
+  if (FOCUS_OVERLAY_SHORTCUT_ACTIONS.has(action)) return Boolean(lastOverlayState?.visible);
   if (VISIBLE_OVERLAY_SHORTCUT_ACTIONS.has(action)) return Boolean(lastOverlayState?.visible);
   // Non-overlay shortcuts are intentionally global and should stay registered.
   return true;
@@ -934,6 +946,14 @@ const shortcutCallbacks = {
       console.error('cancelAnswer failed:', error);
     }
   },
+  toggleDocViewer: () => {
+    // 全局快捷键按住会重复触发, 与悬浮窗开关一致地做 350ms 防抖。
+    if (Date.now() < docViewerToggleBlockedUntil) return;
+    docViewerToggleBlockedUntil = Date.now() + 350;
+    if (mainWindow && !mainWindow.isDestroyed()) {
+      mainWindow.webContents.send('doc-viewer-toggle');
+    }
+  },
   addMultiServerScreenShot,
   toggleInterviewOverlay: () => {
     // Electron may repeat a global shortcut while the key is held. Debounce
@@ -983,7 +1003,7 @@ const shortcutCallbacks = {
 };
 
 function sendFocusTabCommand(direction) {
-  if (!isFocusOverlayActive()) return;
+  if (!lastOverlayState?.visible) return;
   if (!overlayWindow || overlayWindow.isDestroyed()) return;
   overlayWindow.webContents.send('focus-tab-command', direction);
 }
@@ -1136,6 +1156,39 @@ ipcMain.handle('sync-overlay-window', (_event, payload = {}) => {
     }
   }
   return { ok: true, visible: true };
+});
+
+function sanitizeIntroHintPayload(payload) {
+  if (!payload || typeof payload !== 'object') return null;
+  const status = ['idle', 'searching', 'ready', 'empty', 'error'].includes(payload.status)
+    ? payload.status
+    : 'idle';
+  const hits = Array.isArray(payload.hits)
+    ? payload.hits.slice(0, 3).map((hit) => ({
+        path: typeof hit?.path === 'string' ? hit.path.slice(0, 200) : '',
+        section_path: typeof hit?.section_path === 'string' ? hit.section_path.slice(0, 120) : '',
+        excerpt: typeof hit?.excerpt === 'string' ? hit.excerpt.slice(0, 400) : '',
+        score: Number.isFinite(Number(hit?.score)) ? Number(hit.score) : 0,
+        page: Number.isFinite(Number(hit?.page)) ? Number(hit.page) : null,
+        origin: 'text',
+      }))
+    : [];
+  return {
+    enabled: payload.enabled !== false,
+    status,
+    questionId: typeof payload.questionId === 'string' ? payload.questionId.slice(0, 80) : null,
+    question: typeof payload.question === 'string' ? payload.question.slice(0, 80) : '',
+    hits,
+    error: typeof payload.error === 'string' ? payload.error.slice(0, 200) : null,
+  };
+}
+
+ipcMain.handle('sync-intro-hint', (_event, payload) => {
+  lastIntroHint = sanitizeIntroHintPayload(payload);
+  if (overlayWindow && !overlayWindow.isDestroyed()) {
+    overlayWindow.webContents.send('intro-hint', lastIntroHint);
+  }
+  return { ok: true };
 });
 ipcMain.handle('get-overlay-state', () => lastOverlayState);
 ipcMain.handle('set-shortcuts-suspended', (_event, on) => {

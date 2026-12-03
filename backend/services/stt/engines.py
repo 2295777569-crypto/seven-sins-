@@ -333,6 +333,172 @@ class DoubaoSTT:
                 raise RuntimeError(f"豆包 ASR 连接异常: {e}") from e
             raise
 
+    def open_stream(self, position: str = "后端开发", language: str = "zh-CN") -> "DoubaoStreamSession":
+        """开启增量流式会话 (面试官主链路用)。失败抛异常, 由调用方回退批式路径。"""
+        if not self.api_key and not self.access_token:
+            raise RuntimeError("豆包 ASR 未配置")
+        if websocket is None:
+            raise RuntimeError("websocket-client 未安装")
+        headers = [f"{k}: {v}" for k, v in self._build_headers().items()]
+        ws = websocket.create_connection(DOUBAO_ASR_WS_URL, header=headers, timeout=10)
+        try:
+            return DoubaoStreamSession(
+                ws=ws,
+                app_key=self.app_id or self.access_token or self.api_key,
+                boosting_table_id=self.boosting_table_id,
+                language=_doubao_language(language),
+            )
+        except Exception:
+            try:
+                ws.close()
+            except Exception:
+                pass
+            raise
+
+
+def _resample_pcm_16000(pcm: np.ndarray, sample_rate: int) -> np.ndarray:
+    if sample_rate == 16000:
+        return pcm
+    n_orig = len(pcm)
+    n_new = max(1, int(round(n_orig * 16000 / sample_rate)))
+    indices = np.linspace(0, n_orig - 1, n_new).astype(np.int32)
+    return pcm[indices]
+
+
+class DoubaoStreamSession:
+    """增量豆包流式会话。
+
+    - 构造时建立 WS 并发送全量请求帧;
+    - ``feed`` 从生产线程按 200ms 帧增量发送音频 (seq 2..);
+    - 后台 reader 线程独占 recv, 持续更新 ``latest_partial``;
+    - ``finish`` 发送负序号结束帧并等待最终结果。
+    """
+
+    def __init__(
+        self,
+        ws,
+        *,
+        app_key: str,
+        boosting_table_id: str,
+        language: str = "zh-CN",
+        poll_timeout: float = 1.0,
+    ):
+        self._ws = ws
+        self._lock = threading.Lock()
+        self._send_lock = threading.Lock()
+        self._done = threading.Event()
+        self._abort = threading.Event()
+        self._latest_partial = ""
+        self._final_text = ""
+        self._error: Optional[Exception] = None
+        self._seq = 1  # 全量请求占 seq 1; 音频帧从 2 起
+        self._residual = bytearray()
+        self._closed = False
+        self._ws.settimeout(poll_timeout)
+        self._ws.send_binary(_build_ws_frame_full_request(app_key, boosting_table_id, language))
+        self._reader = threading.Thread(
+            target=self._reader_loop, daemon=True, name="doubao-stream-reader"
+        )
+        self._reader.start()
+
+    def feed(self, audio: np.ndarray, sample_rate: int = 16000) -> None:
+        """线程安全 (生产线程调用): 按 3200 样本切帧递增发送, 不足 200ms 的尾部落 _residual。"""
+        if self._closed:
+            return
+        pcm = _resample_pcm_16000(_audio_to_pcm_int16(audio), sample_rate)
+        data = pcm.tobytes()
+        with self._send_lock:
+            if self._closed:
+                return
+            buf = self._residual + data
+            offset = 0
+            stride = CHUNK_SAMPLES * 2  # int16
+            while len(buf) - offset >= stride:
+                self._seq += 1
+                frame = _build_ws_frame_audio(
+                    bytes(buf[offset : offset + stride]), self._seq, is_last=False
+                )
+                offset += stride
+                self._ws.send_binary(frame)
+            self._residual = bytearray(buf[offset:])
+
+    @property
+    def latest_partial(self) -> str:
+        with self._lock:
+            return self._latest_partial
+
+    @property
+    def has_error(self) -> bool:
+        with self._lock:
+            return self._error is not None
+
+    def _reader_loop(self) -> None:
+        while not self._abort.is_set() and not self._done.is_set():
+            try:
+                raw = self._ws.recv()
+            except Exception as e:
+                if "timeout" in type(e).__name__.lower():
+                    continue
+                with self._lock:
+                    if self._error is None:
+                        self._error = e
+                break
+            if not raw:
+                break
+            if isinstance(raw, str):
+                raw = raw.encode("utf-8")
+            msg_type, payload, is_last = _parse_ws_response(raw)
+            if msg_type == MSG_ERROR:
+                with self._lock:
+                    self._error = RuntimeError(f"豆包 ASR 流式错误: {raw[:120]!r}")
+                break
+            text = ""
+            if msg_type == MSG_FULL_SERVER_RESPONSE and payload:
+                text = ((payload.get("result") or {}).get("text") or "").strip()
+                if text:
+                    with self._lock:
+                        self._latest_partial = _postprocess(text)
+            if is_last:
+                with self._lock:
+                    self._final_text = text or self._latest_partial
+                self._done.set()
+                break
+        self._closed = True
+        try:
+            self._ws.close()
+        except Exception:
+            pass
+
+    def finish(self, timeout: float = 3.0) -> str:
+        """发送负序号 FLAG_LAST 帧并等待最终结果; 返回最终文本, "" = 空结果, 异常 = 失败。"""
+        with self._send_lock:
+            if not self._closed and not self._done.is_set():
+                self._seq += 1
+                last = bytes(self._residual) or b"\x00\x00"
+                self._residual = bytearray()
+                self._ws.send_binary(_build_ws_frame_audio(last, self._seq, is_last=True))
+        if not self._done.wait(timeout):
+            self._abort.set()
+        self._reader.join(timeout=1.0)
+        self._closed = True
+        with self._lock:
+            if self._error is not None:
+                raise self._error
+            return self._final_text
+
+    def abort(self) -> None:
+        """幂等: 通知 reader 退出并关闭 WS。任何路径 (丢弃/暂停/停止/兜底) 都必须可达。"""
+        if self._closed:
+            return
+        self._abort.set()
+        self._reader.join(timeout=2.0)
+        self._closed = True
+        if self._reader.is_alive():
+            try:
+                self._ws.close()
+            except Exception:
+                pass
+
 
 # ---------------------------------------------------------------------------
 # GenericHTTPSTT – OpenAI-compatible multipart ASR

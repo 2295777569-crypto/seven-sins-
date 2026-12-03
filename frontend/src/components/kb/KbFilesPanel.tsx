@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { Upload, Trash2, RefreshCw, FileText, FileType2, UploadCloud } from 'lucide-react'
+import { Upload, Trash2, RefreshCw, FileText, FileType2, UploadCloud, Eye } from 'lucide-react'
 import { useKbStore } from '@/stores/kbStore'
 import { useInterviewStore } from '@/stores/configStore'
 import { api } from '@/lib/api'
@@ -40,6 +40,8 @@ function loaderIcon(loader: string) {
 
 export default function KbFilesPanel({ onChanged }: Props) {
   const docs = useKbStore((s) => s.docs)
+  const setViewerPath = useKbStore((s) => s.setViewerPath)
+  const setLastViewerPath = useKbStore((s) => s.setLastViewerPath)
   const [uploading, setUploading] = useState(false)
   const [busyPath, setBusyPath] = useState<string | null>(null)
   const [error, setError] = useState<string | null>(null)
@@ -313,6 +315,20 @@ export default function KbFilesPanel({ onChanged }: Props) {
                   {d.chunk_count} 切片 · {fmtSize(d.size)} · {fmtMtime(d.mtime)}
                 </div>
               </div>
+              {d.status === 'ok' && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setLastViewerPath(d.path)
+                    setViewerPath(d.path)
+                  }}
+                  className="p-1 rounded text-text-muted hover:text-amber-400 hover:bg-bg-tertiary"
+                  title="查看"
+                  aria-label={`查看 ${d.path}`}
+                >
+                  <Eye className="w-3.5 h-3.5" />
+                </button>
+              )}
               <button
                 type="button"
                 onClick={() => handleDelete(d.path)}

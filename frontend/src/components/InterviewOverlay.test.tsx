@@ -4,6 +4,7 @@ import InterviewOverlay from './InterviewOverlay'
 import { useInterviewStore } from '@/stores/configStore'
 import { useShortcutsStore } from '@/stores/shortcutsStore'
 import { useUiPrefsStore } from '@/stores/uiPrefsStore'
+import { useIntroHintStore } from '@/stores/introHintStore'
 
 const apiMock = vi.hoisted(() => ({
   getConfig: vi.fn(),
@@ -44,6 +45,8 @@ beforeEach(() => {
   apiMock.clear.mockResolvedValue({ ok: true })
   delete (window as unknown as { electronAPI?: unknown }).electronAPI
   useShortcutsStore.getState().resetShortcuts()
+  useIntroHintStore.getState().clear()
+  useIntroHintStore.getState().setEnabled(true)
   useInterviewStore.setState({
     qaPairs: [qa],
     streamingIds: [],
@@ -100,6 +103,119 @@ describe('InterviewOverlay', () => {
 
     expect(screen.getByText(/双指针维护左右最大高度/)).toBeInTheDocument()
     expect(document.querySelector('.ov-shell--bg')).toBeInTheDocument()
+  })
+
+  it('renders intro script hints with keyword highlighting', () => {
+    useIntroHintStore.setState({
+      enabled: true,
+      status: 'ready',
+      questionId: 'qa-1',
+      question: '说说 Redis 持久化',
+      hits: [{
+        path: 'intro-script/self.md',
+        section_path: '项目经历 > Redis',
+        excerpt: '我负责 Redis 持久化方案设计。',
+        score: 1,
+        origin: 'text',
+      }],
+      error: null,
+    })
+
+    render(<InterviewOverlay />)
+
+    expect(screen.getByText('介绍稿提示')).toBeInTheDocument()
+    expect(screen.getByText('self.md · 项目经历 > Redis')).toBeInTheDocument()
+    expect(document.querySelector('.ov-intro-excerpt mark')).toHaveTextContent('Redis')
+  })
+
+  it('switches between answer and intro panels in prompt mode', () => {
+    useUiPrefsStore.setState({ interviewOverlayMode: 'prompt', interviewOverlayShowBg: false })
+    useIntroHintStore.setState({
+      enabled: true,
+      status: 'ready',
+      questionId: 'qa-1',
+      question: '说说 Redis 持久化',
+      hits: [{
+        path: 'intro-script/self.md',
+        section_path: '项目经历 > Redis',
+        excerpt: '我负责 Redis 持久化方案设计。',
+        score: 1,
+        origin: 'text',
+      }],
+      error: null,
+    })
+
+    render(<InterviewOverlay />)
+
+    expect(screen.getByText('介绍稿提示')).toBeInTheDocument()
+    fireEvent.click(screen.getByRole('button', { name: '答案' }))
+    expect(screen.queryByText('介绍稿提示')).not.toBeInTheDocument()
+    expect(screen.getByText(/双指针维护左右最大高度/)).toBeInTheDocument()
+
+    fireEvent.click(screen.getByRole('button', { name: /介绍稿 1/ }))
+    expect(screen.getByText('介绍稿提示')).toBeInTheDocument()
+  })
+
+  it('adds a selectable intro tab in focus mode', () => {
+    useUiPrefsStore.setState({ interviewOverlayMode: 'focus', interviewOverlayShowBg: true })
+    localStorage.setItem('ia_overlay_mode', 'focus')
+    localStorage.setItem('ia_overlay_show_bg', '1')
+    useIntroHintStore.setState({
+      enabled: true,
+      status: 'ready',
+      questionId: 'qa-1',
+      question: '说说 Redis 持久化',
+      hits: [{
+        path: 'intro-script/self.md',
+        section_path: '项目经历',
+        excerpt: 'Redis 持久化方案',
+        score: 1,
+        origin: 'text',
+      }],
+      error: null,
+    })
+
+    render(<InterviewOverlay />)
+    const tab = screen.getByRole('button', { name: '介绍稿' })
+    fireEvent.click(tab)
+
+    expect(tab).toHaveAttribute('aria-pressed', 'true')
+    expect(screen.getByText('介绍稿提示')).toBeInTheDocument()
+  })
+
+  it('toggles panels through the focus-tab IPC command in prompt mode', () => {
+    let onFocusTab: ((direction: 'prev' | 'next') => void) | undefined
+    ;(window as unknown as { electronAPI: unknown }).electronAPI = {
+      getOverlayState: vi.fn().mockResolvedValue(null),
+      onOverlayState: vi.fn(() => () => {}),
+      onFocusTabCommand: vi.fn((listener) => {
+        onFocusTab = listener
+        return () => {}
+      }),
+    }
+    useUiPrefsStore.setState({ interviewOverlayMode: 'prompt', interviewOverlayShowBg: false })
+    useIntroHintStore.setState({
+      enabled: true,
+      status: 'ready',
+      questionId: 'qa-1',
+      question: '说说 Redis 持久化',
+      hits: [{
+        path: 'intro-script/self.md',
+        section_path: '项目经历',
+        excerpt: 'Redis 持久化方案',
+        score: 1,
+        origin: 'text',
+      }],
+      error: null,
+    })
+
+    render(<InterviewOverlay />)
+    expect(screen.getByText('介绍稿提示')).toBeInTheDocument()
+
+    act(() => onFocusTab?.('prev'))
+
+    expect(screen.queryByText('介绍稿提示')).not.toBeInTheDocument()
+    expect(screen.getByText(/双指针维护左右最大高度/)).toBeInTheDocument()
   })
 
   it('renders the existing prompt overlay mode', () => {
@@ -487,7 +603,7 @@ describe('InterviewOverlay', () => {
     expect(screen.getByText('截图审题')).toBeInTheDocument()
     expect(screen.getByText('取消生成')).toBeInTheDocument()
     expect(screen.getAllByText('结论').length).toBeGreaterThan(0)
-    expect(screen.getByText('切换分区')).toBeInTheDocument()
+    expect(screen.getByText('切换面板')).toBeInTheDocument()
     expect(screen.getByText('切换题目')).toBeInTheDocument()
     expect(screen.getByText(/双指针维护左右最大高度/)).toBeInTheDocument()
     expect(document.querySelector('.ov-shell--focus')).toBeInTheDocument()

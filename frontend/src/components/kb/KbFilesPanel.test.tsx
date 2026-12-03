@@ -37,6 +37,7 @@ describe('KbFilesPanel', () => {
     apiMock.kbDelete.mockResolvedValue({ ok: true })
     apiMock.kbReindex.mockResolvedValue({ docs_indexed: 1, docs_deleted: 0 })
     useKbStore.setState({
+      viewerPath: null,
       docs: [
         {
           id: 'notes.md',
@@ -94,6 +95,31 @@ describe('KbFilesPanel', () => {
     })
 
     await waitFor(() => expect(button).toBeEnabled())
+  })
+
+  it('opens the doc viewer when clicking 查看 on an ok doc', () => {
+    renderPanel()
+    const button = screen.getByRole('button', { name: '查看 notes.md' })
+    fireEvent.click(button)
+    expect(useKbStore.getState().viewerPath).toBe('notes.md')
+  })
+
+  it('does not show 查看 for failed docs', () => {
+    useKbStore.setState({
+      docs: [
+        {
+          id: 'bad.md',
+          path: 'bad.md',
+          size: 1,
+          mtime: 1710000000,
+          loader: 'text',
+          chunk_count: 0,
+          status: 'failed',
+        },
+      ],
+    } as any)
+    renderPanel()
+    expect(screen.queryByRole('button', { name: '查看 bad.md' })).toBeNull()
   })
 
   it('ignores duplicate delete requests while the first one is pending', async () => {

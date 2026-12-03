@@ -57,6 +57,8 @@ class KBHit:
     score: float
     page: Optional[int] = None
     origin: Origin = "text"
+    source: Optional[Literal["fts", "vector"]] = None
+    rerank_score: Optional[float] = None
 
     def excerpt(self, max_chars: int) -> str:
         if len(self.text) <= max_chars:

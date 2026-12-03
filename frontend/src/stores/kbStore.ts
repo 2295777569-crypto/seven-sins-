@@ -16,6 +16,14 @@ interface KbState {
   setDrawerOpen: (v: boolean) => void
   toggleDrawer: () => void
 
+  /** 文档查看器当前打开的文件路径, null 表示关闭。 */
+  viewerPath: string | null
+  setViewerPath: (p: string | null) => void
+
+  /** 最近一次打开过的文档, 快捷键切换时用它恢复。 */
+  lastViewerPath: string | null
+  setLastViewerPath: (p: string | null) => void
+
   status: KBStatus | null
   setStatus: (s: KBStatus | null) => void
 
@@ -37,6 +45,12 @@ export const useKbStore = create<KbState>()(
       drawerOpen: false,
       setDrawerOpen: (v) => set({ drawerOpen: v }),
       toggleDrawer: () => set({ drawerOpen: !get().drawerOpen }),
+
+      viewerPath: null,
+      setViewerPath: (p) => set({ viewerPath: p }),
+
+      lastViewerPath: null,
+      setLastViewerPath: (p) => set({ lastViewerPath: p }),
 
       status: null,
       setStatus: (s) => set({ status: s }),

@@ -152,4 +152,11 @@ describe('uiPrefsStore overlay state sync', () => {
     expect(localStorage.getItem(__UI_PREFS_TEST_KEYS.overlayEnabled)).toBeNull()
     expect(localStorage.getItem(__UI_PREFS_TEST_KEYS.overlayOpacity)).toBeNull()
   })
+
+  it('persists the intro app mode like other workspace tabs', () => {
+    useUiPrefsStore.getState().setAppMode('intro')
+
+    expect(useUiPrefsStore.getState().appMode).toBe('intro')
+    expect(localStorage.getItem('ia_app_mode')).toBe('intro')
+  })
 })

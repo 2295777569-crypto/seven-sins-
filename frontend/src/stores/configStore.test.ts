@@ -206,6 +206,7 @@ describe('configStore transcription windows', () => {
   beforeEach(() => {
     useInterviewStore.setState({
       transcriptions: [],
+      transcriptionSegmentIds: [],
       candidateTranscriptions: [],
     } as any)
   })
@@ -221,6 +222,50 @@ describe('configStore transcription windows', () => {
     expect(state.transcriptions).toHaveLength(200)
     expect(state.transcriptions[0]).toBe('question 5')
     expect(state.transcriptions[199]).toBe('question 204')
+  })
+
+  it('replaces the provisional entry in place when the final transcription arrives', () => {
+    const store = useInterviewStore.getState()
+
+    store.addTranscriptionPartial('Kafka 如何', { segmentId: 'istream-1' })
+    store.addTranscriptionPartial('Kafka 如何保证', { segmentId: 'istream-1' })
+
+    let state = useInterviewStore.getState()
+    expect(state.transcriptions).toEqual(['Kafka 如何保证'])
+    expect(state.transcriptionSegmentIds).toEqual(['istream-1'])
+
+    store.addTranscription('Kafka 如何保证顺序')
+
+    state = useInterviewStore.getState()
+    expect(state.transcriptions).toEqual(['Kafka 如何保证顺序'])
+    expect(state.transcriptionSegmentIds).toEqual([null])
+  })
+
+  it('final replaces the earliest provisional when a lagged partial exists', () => {
+    const store = useInterviewStore.getState()
+
+    store.addTranscriptionPartial('第一句部分', { segmentId: 'istream-1' })
+    store.addTranscriptionPartial('第二句部分', { segmentId: 'istream-2' })
+
+    store.addTranscription('第一句终稿')
+
+    const state = useInterviewStore.getState()
+    expect(state.transcriptions).toEqual(['第一句终稿', '第二句部分'])
+    expect(state.transcriptionSegmentIds).toEqual([null, 'istream-2'])
+  })
+
+  it('keeps provisional ids bounded alongside transcriptions', () => {
+    const store = useInterviewStore.getState()
+
+    for (let i = 0; i < 205; i += 1) {
+      store.addTranscriptionPartial(`partial ${i}`, { segmentId: `seg-${i}` })
+    }
+
+    const state = useInterviewStore.getState()
+    expect(state.transcriptions).toHaveLength(200)
+    expect(state.transcriptionSegmentIds).toHaveLength(200)
+    expect(state.transcriptionSegmentIds[0]).toBe('seg-5')
+    expect(state.transcriptionSegmentIds[199]).toBe('seg-204')
   })
 
   it('keeps candidate transcriptions bounded while preserving segment replacement', () => {

@@ -7,6 +7,8 @@ const DEP_LABELS: Record<string, string> = {
   pdf: 'PDF',
   ocr: 'OCR',
   vision: 'Vision',
+  embedding: '向量',
+  reranker: '重排',
 }
 
 function percentile(values: number[], p: number): number {
@@ -108,6 +110,27 @@ export default function KbStatusHeader() {
           </span>
         )}
       </div>
+
+      {status.vector_backfill?.running && (
+        <div className="px-3 pb-2 -mt-1">
+          <div className="text-[10px] text-text-muted leading-tight mb-1 truncate">
+            向量化中 {status.vector_backfill.done}/{status.vector_backfill.total}
+            {status.vector_backfill.current ? ` · ${status.vector_backfill.current}` : ''}
+          </div>
+          <div className="h-1 rounded-full bg-bg-hover/50 overflow-hidden">
+            <div
+              className="h-full bg-accent-blue/70 transition-all duration-500"
+              style={{
+                width: `${
+                  status.vector_backfill.total > 0
+                    ? Math.round((status.vector_backfill.done / status.vector_backfill.total) * 100)
+                    : 0
+                }%`,
+              }}
+            />
+          </div>
+        </div>
+      )}
 
       <div className="px-3 pb-2 flex items-center gap-1.5 flex-wrap">
         {Object.entries(status.deps).map(([k, v]) => (

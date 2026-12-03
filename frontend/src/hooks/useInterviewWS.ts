@@ -121,6 +121,11 @@ export function useInterviewWS(active = true) {
       case 'transcription':
         s.addTranscription(msg.text as string)
         break
+      case 'transcription_partial':
+        s.addTranscriptionPartial(msg.text as string, {
+          segmentId: msg.segment_id as string | undefined,
+        })
+        break
       case 'candidate_transcription':
         s.addCandidateTranscription(msg.text as string, {
           segmentId: msg.segment_id as string | undefined,

@@ -75,4 +75,26 @@ describe('TranscriptionPanel auto-follow', () => {
     expect(scroller.scrollTop).toBe(1000)
     expect(screen.queryByRole('button', { name: '回到最新转写' })).not.toBeInTheDocument()
   })
+
+  it('renders provisional partial text with a caret and finalizes it in place', async () => {
+    render(<TranscriptionPanel />)
+
+    act(() => {
+      useInterviewStore.getState().addTranscriptionPartial('流式临时文字', {
+        segmentId: 'istream-1',
+      })
+    })
+
+    const provisional = await screen.findByText('流式临时文字')
+    expect(provisional.closest('.transcription-item')?.className).toContain('text-text-muted/80')
+    expect(screen.getByLabelText('识别中')).toBeInTheDocument()
+
+    act(() => {
+      useInterviewStore.getState().addTranscription('流式临时文字（终稿）')
+    })
+
+    await waitFor(() => expect(screen.getByText('流式临时文字（终稿）')).toBeInTheDocument())
+    expect(screen.queryByLabelText('识别中')).not.toBeInTheDocument()
+    expect(screen.queryByText('流式临时文字')).not.toBeInTheDocument()
+  })
 })

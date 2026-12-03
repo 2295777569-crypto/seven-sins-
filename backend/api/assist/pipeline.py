@@ -6,6 +6,7 @@ import numpy as np
 import queue
 import time
 import threading
+import uuid
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from typing import Any, Callable, Literal, Optional
@@ -80,6 +81,9 @@ _interviewer_segment_drain_timeout_sec = 1.5
 _interviewer_vad_preroll_sec = 0.24
 _interviewer_vad_rollover_sec = 0.28
 _vad_feed_chunk_samples = 320
+_interviewer_stream_finish_timeout_sec = 3.0
+_interviewer_stream_open_fail_cooldown_sec = 30.0
+_interviewer_stream_mid_utterance_reopen_cooldown_sec = 5.0
 
 _answer_generation = 0
 _gen_lock = threading.Lock()
@@ -119,6 +123,7 @@ class InterviewerSegment:
     audio_sec: float
     flush_reason: Literal["silence", "max_speech", "pause_flush", "stop_flush"]
     capture_is_loopback: bool
+    stream_session: Any = None
 
 
 class _InterviewerRuntime:
@@ -348,6 +353,12 @@ def _emit_interviewer_segment(
         except queue.Empty:
             dropped = None
         if dropped is not None:
+            dropped_stream = getattr(dropped, "stream_session", None)
+            if dropped_stream is not None:
+                try:
+                    dropped_stream.abort()
+                except Exception:
+                    pass
             runtime.segment_dropped += 1
         try:
             runtime.segment_queue.put_nowait(segment)
@@ -377,6 +388,7 @@ def _maybe_build_interviewer_segment(
     flush_reason: Literal["silence", "max_speech", "pause_flush", "stop_flush"],
     segment_started_mono: float,
     segment_ended_mono: float,
+    stream_session: Any = None,
 ) -> bool:
     if speech_audio is None:
         return False
@@ -396,6 +408,7 @@ def _maybe_build_interviewer_segment(
         audio_sec=audio_sec,
         flush_reason=flush_reason,
         capture_is_loopback=bool(getattr(session, "capture_is_loopback", False)),
+        stream_session=stream_session,
     )
     _emit_interviewer_segment(runtime, segment)
     return True
@@ -1041,6 +1054,18 @@ def stop_interview_loop():
             )
             if not drained:
                 _elog.warning("INTERVIEWER_ASR_DRAIN_TIMEOUT remaining=%d", remaining)
+                while True:
+                    try:
+                        leftover = runtime.segment_queue.get_nowait()
+                    except queue.Empty:
+                        break
+                    leftover_stream = getattr(leftover, "stream_session", None)
+                    if leftover_stream is not None:
+                        try:
+                            leftover_stream.abort()
+                        except Exception:
+                            pass
+                    runtime.segment_queue.task_done()
             runtime_snapshot = _snapshot_interviewer_runtime(
                 runtime,
                 live=False,
@@ -1236,6 +1261,104 @@ def _flush_worker():
             _elog.error("flush_worker error: %s", e, exc_info=True)
 
 
+def _interviewer_streaming_enabled(cfg, engine=None) -> bool:
+    """doubao 主链路 + 显式开启 + 引擎支持 open_stream。其余 provider/测试假引擎自动走旧路径。"""
+    if not bool(getattr(cfg, "interviewer_streaming_enabled", True)):
+        return False
+    if (getattr(cfg, "stt_provider", "whisper") or "whisper").strip() != "doubao":
+        return False
+    if engine is None:
+        try:
+            engine = get_stt_engine()
+        except Exception:
+            return False
+    return callable(getattr(engine, "open_stream", None))
+
+
+class _InterviewerStreamState:
+    """主循环内的活跃流会话所有权; 只有 attach_on_flush 之后才移交 ASR worker。"""
+
+    def __init__(self):
+        self.stream = None
+        self.segment_id = ""
+        self.sent_samples = 0
+        self.last_partial = ""
+        self.open_fail_until = 0.0
+
+    def _reset(self):
+        self.stream = None
+        self.segment_id = ""
+        self.sent_samples = 0
+        self.last_partial = ""
+
+    def feed_pending(self, engine, cfg, vad) -> None:
+        """VAD 有在途语音时调用: 确保流存在、增量喂尾、发布变化的临时文本。"""
+        if self.stream is not None and bool(getattr(self.stream, "has_error", False)):
+            # 句中途错误: 冷却期内不重开 (新流只覆盖后半句会导致错误 final);
+            # 句尾 attach 该错误流 → worker finish 抛错 → 整段批式兜底。
+            self.open_fail_until = time.monotonic() + _interviewer_stream_mid_utterance_reopen_cooldown_sec
+            self.abort()
+        if self.stream is None:
+            if time.monotonic() < self.open_fail_until:
+                return
+            try:
+                self.stream = engine.open_stream(
+                    position=getattr(cfg, "position", ""),
+                    language=getattr(cfg, "language", "zh"),
+                )
+            except Exception as e:
+                _elog.warning("INTERVIEWER_STREAM_OPEN_FAIL err=%s", e)
+                self.open_fail_until = time.monotonic() + _interviewer_stream_open_fail_cooldown_sec
+                return
+            self.segment_id = f"istream-{uuid.uuid4().hex[:12]}"
+            self.sent_samples = 0
+            self.last_partial = ""
+            _ilog.info("INTERVIEWER_STREAM_OPEN segment=%s", self.segment_id)
+        pending = None
+        if getattr(vad, "has_pending_audio", False):
+            pending = vad.pending_audio() if callable(getattr(vad, "pending_audio", None)) else None
+        if pending is not None and len(pending) > self.sent_samples:
+            tail = pending[self.sent_samples :]
+            try:
+                self.stream.feed(tail, AudioCapture.SAMPLE_RATE)
+                self.sent_samples = len(pending)
+            except Exception as e:
+                _elog.warning("INTERVIEWER_STREAM_FEED_FAIL err=%s", e)
+                self.abort()
+                return
+        partial = (getattr(self.stream, "latest_partial", "") or "").strip()
+        if partial and partial != self.last_partial:
+            self.last_partial = partial
+            broadcast({"type": "transcription_partial", "text": partial, "segment_id": self.segment_id})
+
+    def attach_on_flush(self, speech_audio) -> Any:
+        """句尾: 把未喂的尾部补喂后, 将流移交 (返回) 给 segment; 失败则 abort 并返回 None (批式兜底)。"""
+        stream = self.stream
+        sent = self.sent_samples
+        self._reset()
+        if stream is None:
+            return None
+        if sent < len(speech_audio):
+            try:
+                stream.feed(speech_audio[sent:], AudioCapture.SAMPLE_RATE)
+            except Exception as e:
+                _elog.warning("INTERVIEWER_STREAM_TAIL_FEED_FAIL err=%s", e)
+                try:
+                    stream.abort()
+                except Exception:
+                    pass
+                return None
+        return stream
+
+    def abort(self) -> None:
+        if self.stream is not None:
+            try:
+                self.stream.abort()
+            except Exception:
+                pass
+        self._reset()
+
+
 def _interviewer_asr_worker(runtime: _InterviewerRuntime, session, cfg) -> None:
     while True:
         if runtime.drain_event.is_set() and _interviewer_segment_backlog(runtime) == 0:
@@ -1249,14 +1372,36 @@ def _interviewer_asr_worker(runtime: _InterviewerRuntime, session, cfg) -> None:
             broadcast({"type": "transcribing", "value": True})
             t0 = time.monotonic()
             current_cfg = get_config()
-            text = transcribe_with_fallback(
-                segment.audio,
-                segment.sample_rate,
-                position=current_cfg.position,
-                language=current_cfg.language,
-                scope="interviewer",
-                fallback_on_empty_remote=True,
-            )
+            stream = getattr(segment, "stream_session", None)
+            final_text = ""
+            stream_used = False
+            if stream is not None:
+                try:
+                    final_text = (stream.finish(timeout=_interviewer_stream_finish_timeout_sec) or "").strip()
+                except Exception as e:
+                    _elog.warning(
+                        "INTERVIEWER_STREAM_FINISH_FAIL flush_reason=%s err=%s",
+                        segment.flush_reason,
+                        e,
+                    )
+                    final_text = ""
+                finally:
+                    try:
+                        stream.abort()
+                    except Exception:
+                        pass
+            text = final_text
+            if not text:
+                text = transcribe_with_fallback(
+                    segment.audio,
+                    segment.sample_rate,
+                    position=current_cfg.position,
+                    language=current_cfg.language,
+                    scope="interviewer",
+                    fallback_on_empty_remote=True,
+                )
+            else:
+                stream_used = True
             text = postprocess_interview_transcription(text)
             stt_ms = (time.monotonic() - t0) * 1000
             pub = transcription_for_publish(
@@ -1264,18 +1409,19 @@ def _interviewer_asr_worker(runtime: _InterviewerRuntime, session, cfg) -> None:
                 getattr(current_cfg, "transcription_min_sig_chars", 2),
             )
             _ilog.info(
-                "INTERVIEWER_ASR_SEGMENT flush_reason=%s queue_delay_ms=%.0f raw=%.1fs stt=%.0fms ratio=%.2f publish_chars=%d",
+                "INTERVIEWER_ASR_SEGMENT flush_reason=%s queue_delay_ms=%.0f raw=%.1fs stt=%.0fms ratio=%.2f publish_chars=%d stream=%s",
                 segment.flush_reason,
                 queue_delay_ms,
                 segment.audio_sec,
                 stt_ms,
                 (stt_ms / 1000.0 / segment.audio_sec) if segment.audio_sec > 0 else 0.0,
                 len(pub) if pub else 0,
+                stream_used,
             )
             if pub:
                 _ilog.info("ASR publish=%r", pub[:120])
                 _append_transcription_fragment(
-                    current_cfg, session, pub, time.monotonic(), False
+                    current_cfg, session, pub, time.monotonic(), stream_used
                 )
         except Exception as e:
             _elog.error("interviewer ASR segment error: %s", e, exc_info=True)
@@ -1317,6 +1463,7 @@ def _interview_worker():
     _reset_asr_merge_buffer()
     _reset_pending_asr_group()
     pause_flushed = False
+    stream_state = _InterviewerStreamState()
 
     # gc.collect() 之前直接放在主 ASR 循环里 (每 60s 同步执行),
     # 大堆下单次 50~500ms, 期间无法读音频可能丢块。改成独立 daemon 线程,
@@ -1356,6 +1503,7 @@ def _interview_worker():
         while not _stop_event.is_set():
             if _pause_event.is_set():
                 if not pause_flushed:
+                    stream_state.abort()
                     _refresh_interviewer_raw_drop_count(runtime)
                     _drain_remaining_interviewer_audio_chunks(runtime, vad, cfg, session)
                     remaining = vad.flush()
@@ -1416,7 +1564,13 @@ def _interview_worker():
                     sub_ended_mono = batch_start_mono + (offset_samples / AudioCapture.SAMPLE_RATE)
                     speech_audio = vad.feed(vad_chunk)
                     if speech_audio is None:
+                        if _interviewer_streaming_enabled(get_config(), engine):
+                            if getattr(vad, "has_pending_audio", False):
+                                stream_state.feed_pending(engine, get_config(), vad)
+                            else:
+                                stream_state.abort()
                         continue
+                    attached_stream = stream_state.attach_on_flush(speech_audio)
                     flush_reason = getattr(vad, "last_flush_reason", None) or "silence"
                     segment_ended_mono = sub_ended_mono
                     segment_started_mono = max(
@@ -1435,8 +1589,10 @@ def _interview_worker():
                         ),
                         segment_started_mono=segment_started_mono,
                         segment_ended_mono=segment_ended_mono,
+                        stream_session=attached_stream,
                     )
 
+        stream_state.abort()
         _refresh_interviewer_raw_drop_count(runtime)
         _drain_remaining_interviewer_audio_chunks(runtime, vad, cfg, session)
         remaining = vad.flush()

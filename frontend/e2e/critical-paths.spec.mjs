@@ -18,7 +18,7 @@ test.describe('app shell', () => {
 
   test('boots and shows the brand header + STT status pill', async ({ page }) => {
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: '学习助手' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '七宗罪' })).toBeVisible()
     // App.tsx 状态 chip 文案为「STT 就绪」（中间有空格），且 md+ 才显示文字；viewport 默认 1440 可见
     await expect(page.getByText('STT 就绪')).toBeVisible({ timeout: 5000 })
   })
@@ -60,7 +60,7 @@ test.describe('app shell', () => {
     })
 
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: '学习助手' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '七宗罪' })).toBeVisible()
     await page.waitForTimeout(500)
 
     const significant = errors.filter(
@@ -103,7 +103,7 @@ test.describe('assist mode with WebSocket-driven Q/A', () => {
     })
 
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: '学习助手' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '七宗罪' })).toBeVisible()
     await expect(page.getByText('请介绍一下你做过最有挑战的一个项目。').first()).toBeVisible({
       timeout: 5000,
     })
@@ -117,7 +117,7 @@ test.describe('settings drawer', () => {
   test('opens and shows model list / position config', async ({ context, page }) => {
     await installMocks(context, { messages: COMMON_WS_BOOTSTRAP })
     await page.goto('/')
-    await expect(page.getByRole('heading', { name: '学习助手' })).toBeVisible()
+    await expect(page.getByRole('heading', { name: '七宗罪' })).toBeVisible()
 
     await page.getByRole('button', { name: /设置|Settings/i }).first().click()
 

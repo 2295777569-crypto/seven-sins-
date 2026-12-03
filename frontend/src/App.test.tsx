@@ -39,6 +39,7 @@ vi.mock('@/components/ControlBar', () => ({
   default: ({ mobileAnswerAction }: { mobileAnswerAction?: import('react').ReactNode }) => <div>{mobileAnswerAction}</div>,
 }))
 vi.mock('@/components/SettingsDrawer', () => ({ default: () => null }))
+vi.mock('@/components/intro/IntroScript', () => ({ default: () => <div>intro script</div> }))
 vi.mock('@/components/KnowledgeMap', () => ({ default: () => <div>knowledge</div> }))
 vi.mock('@/components/ResumeOptimizer', () => ({ default: () => <div>resume</div> }))
 vi.mock('@/components/JobTracker', () => ({ default: () => <div>jobs</div> }))
@@ -117,6 +118,18 @@ describe('App bootstrap', () => {
     })
 
     expect(screen.queryByText('连接后端失败')).not.toBeInTheDocument()
+  })
+
+  it('shows and switches to the introduction script tab', async () => {
+    render(<App />)
+
+    const tab = await screen.findByRole('tab', { name: '介绍稿' })
+    fireEvent.click(tab)
+
+    await waitFor(() => {
+      expect(screen.getByText('intro script')).toBeInTheDocument()
+    })
+    expect(useUiPrefsStore.getState().appMode).toBe('intro')
   })
 
   it('does not allow disabled models to be picked as the priority answer model', async () => {

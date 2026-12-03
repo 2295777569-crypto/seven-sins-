@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import PreferencesTab from './PreferencesTab'
 import { updateConfigAndRefresh } from '@/lib/configSync'
 import { prepareExamOverlayPrompt } from '@/lib/examOverlay'
+import { KB_REFERENCE_AUTO_EXPAND_KEY } from '@/lib/kbPrefs'
 import { useInterviewStore } from '@/stores/configStore'
 import { useUiPrefsStore } from '@/stores/uiPrefsStore'
 
@@ -124,6 +125,16 @@ describe('PreferencesTab', () => {
       kb_deadline_ms: 220,
       kb_asr_deadline_ms: 60,
     })
+  })
+
+  it('persists the reference auto-expand preference locally', () => {
+    render(<PreferencesTab variant="kb" />)
+
+    const toggle = screen.getByRole('checkbox', { name: '默认展开' })
+    fireEvent.click(toggle)
+
+    expect(localStorage.getItem(KB_REFERENCE_AUTO_EXPAND_KEY)).toBe('0')
+    expect(screen.getByRole('checkbox', { name: '默认折叠' })).not.toBeChecked()
   })
 
   it('serializes immediate auto-save writes so older requests cannot finish last', async () => {

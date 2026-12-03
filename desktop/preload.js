@@ -18,6 +18,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   toggleContentProtection: () => ipcRenderer.invoke('toggle-content-protection'),
   getWindowState: () => ipcRenderer.invoke('get-window-state'),
   syncOverlayWindow: (payload) => ipcRenderer.invoke('sync-overlay-window', payload),
+  syncIntroHint: (payload) => ipcRenderer.invoke('sync-intro-hint', payload),
   resizeOverlayWindow: (payload) => ipcRenderer.invoke('resize-overlay-window', payload),
   setShortcutsSuspended: (on) => ipcRenderer.invoke('set-shortcuts-suspended', on),
   destroyOverlay: () => ipcRenderer.invoke('destroy-overlay'),
@@ -29,6 +30,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const wrapped = (_event, payload) => listener(payload);
     ipcRenderer.on('overlay-state', wrapped);
     return () => ipcRenderer.removeListener('overlay-state', wrapped);
+  },
+  onIntroHint: (listener) => {
+    const wrapped = (_event, payload) => listener(payload);
+    ipcRenderer.on('intro-hint', wrapped);
+    return () => ipcRenderer.removeListener('intro-hint', wrapped);
   },
   onShortcuts: (listener) => {
     const wrapped = (_event, payload) => listener(payload);
@@ -44,6 +50,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     const wrapped = (_event, payload) => listener(payload);
     ipcRenderer.on('overlay-question-command', wrapped);
     return () => ipcRenderer.removeListener('overlay-question-command', wrapped);
+  },
+  onDocViewerToggle: (listener) => {
+    const wrapped = () => listener();
+    ipcRenderer.on('doc-viewer-toggle', wrapped);
+    return () => ipcRenderer.removeListener('doc-viewer-toggle', wrapped);
   },
   onDesktopToast: (listener) => {
     const wrapped = (_event, payload) => listener(payload);

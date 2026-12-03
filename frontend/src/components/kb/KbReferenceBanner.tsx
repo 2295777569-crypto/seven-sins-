@@ -1,6 +1,10 @@
 import { useEffect, useRef, useState } from 'react'
 import { BookOpen, ChevronDown, ChevronRight } from 'lucide-react'
 import { useKbStore } from '@/stores/kbStore'
+import {
+  KB_REFERENCE_PREFS_EVENT,
+  readKbReferenceAutoExpand,
+} from '@/lib/kbPrefs'
 
 interface Props {
   qaId: string | null | undefined
@@ -19,17 +23,30 @@ const ORIGIN_TAG: Record<string, string> = {
  */
 export default function KbReferenceBanner({ qaId }: Props) {
   const payload = useKbStore((s) => (qaId ? s.hitsByQaId[qaId] : undefined))
-  // M1: 默认展开，让用户清楚看到引用来源
-  const [open, setOpen] = useState(true)
+  const [open, setOpen] = useState(readKbReferenceAutoExpand)
   const userToggled = useRef(false)
 
-  // 首次有命中时自动展开 — 否则正文里的 [1][2] 角标用户找不到来源会困惑。
-  // 用 ref 记录是否用户主动 toggle 过, 避免后续 payload 更新覆盖用户折叠意图。
+  // 切换题目时恢复用户的默认展开偏好，并清除上一题的手动折叠状态。
+  useEffect(() => {
+    userToggled.current = false
+    setOpen(readKbReferenceAutoExpand())
+  }, [qaId])
+
+  // 后续同一题的 payload 更新不覆盖用户手动折叠意图。
   useEffect(() => {
     if (!userToggled.current && payload && payload.hit_count > 0) {
-      setOpen(true)
+      setOpen(readKbReferenceAutoExpand())
     }
   }, [payload])
+
+  // 设置页修改默认行为后，立即同步到当前卡片（用户手动切换过则保留其选择）。
+  useEffect(() => {
+    const onPrefsChanged = () => {
+      if (!userToggled.current) setOpen(readKbReferenceAutoExpand())
+    }
+    window.addEventListener(KB_REFERENCE_PREFS_EVENT, onPrefsChanged)
+    return () => window.removeEventListener(KB_REFERENCE_PREFS_EVENT, onPrefsChanged)
+  }, [])
 
   if (!payload) return null
   if (payload.hit_count === 0 && !payload.degraded) return null

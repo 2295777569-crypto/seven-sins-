@@ -3,7 +3,8 @@ import type { CSSProperties } from 'react'
 import ReactMarkdown, { type Components } from 'react-markdown'
 import { useInterviewWS } from '@/hooks/useInterviewWS'
 import { applyStoredColorSchemeToDocument, COLOR_SCHEME_STORAGE_KEY } from '@/lib/colorScheme'
-import { api, getErrorMessage } from '@/lib/api'
+import { api, getErrorMessage, type KBHit } from '@/lib/api'
+import { introDocName, introTermsFromSection, splitIntroHighlights } from '@/lib/introScript'
 import {
   isInterviewOverlayStorageKey,
   warnInterviewOverlaySyncIssue,
@@ -12,6 +13,7 @@ import { getShortcutDisplay } from '@/lib/shortcuts'
 import { useInterviewStore } from '@/stores/configStore'
 import { useShortcutsStore } from '@/stores/shortcutsStore'
 import { useUiPrefsStore } from '@/stores/uiPrefsStore'
+import { useIntroHintStore, type IntroHintStatus } from '@/stores/introHintStore'
 
 type FocusTabPane = {
   key: string
@@ -62,14 +64,22 @@ export default function InterviewOverlay() {
   const overlayVisible = useUiPrefsStore((s) => s.interviewOverlayVisible)
   const syncPrefs = useUiPrefsStore((s) => s.syncInterviewOverlayPrefs)
   const applyState = useUiPrefsStore((s) => s.applyInterviewOverlayState)
+  const introHintEnabled = useIntroHintStore((s) => s.enabled)
+  const introHintStatus = useIntroHintStore((s) => s.status)
+  const introHintQuestion = useIntroHintStore((s) => s.question)
+  const introHintHits = useIntroHintStore((s) => s.hits)
+  const introAvailable = introHintEnabled && introHintHits.length > 0
   const hasOverlayVisibilityIpc = Boolean(window.electronAPI?.getOverlayState || window.electronAPI?.onOverlayState)
   useInterviewWS(enabled && (overlayVisible || !hasOverlayVisibilityIpc))
   const [activeFocusTabsByQaId, setActiveFocusTabsByQaId] = useState<Record<string, string>>({})
   const [busyAction, setBusyAction] = useState<string | null>(null)
   const [reviewQaId, setReviewQaId] = useState<string | null>(null)
   const [liveFocusQaId, setLiveFocusQaId] = useState<string | null>(null)
+  const [promptPanel, setPromptPanel] = useState<'answer' | 'intro'>(() => introAvailable ? 'intro' : 'answer')
   const busyActionRef = useRef<string | null>(null)
   const pinnedFocusTabsByQaIdRef = useRef<Record<string, boolean>>({})
+  const introScrollRef = useRef<HTMLDivElement | null>(null)
+  const introActiveRef = useRef(false)
 
   // The overlay is a standalone entry point (it does not mount App's
   // useAppBootstrap hook), so it must hydrate config itself. Without this,
@@ -125,10 +135,20 @@ export default function InterviewOverlay() {
     () => qaPairs.find((item) => item.id !== displayedQa?.id && streamingIds.includes(item.id)) ?? null,
     [displayedQa?.id, qaPairs, streamingIds],
   )
-  const focusTabs = useMemo(
-    () => buildFocusTabs(answerText, displayedQa?.question ?? '', isStreaming),
-    [answerText, displayedQa?.question, isStreaming],
-  )
+  const focusTabs = useMemo(() => {
+    const base = buildFocusTabs(answerText, displayedQa?.question ?? '', isStreaming)
+    if (!introAvailable) return base
+    return [
+      ...base,
+      {
+        key: 'intro',
+        label: '介绍稿',
+        content: introHintHits
+          .map((hit) => `${hit.section_path ? `${hit.section_path}\n` : ''}${hit.excerpt}`)
+          .join('\n\n'),
+      },
+    ]
+  }, [answerText, displayedQa?.question, introAvailable, introHintHits, isStreaming])
   const displayedQaKey = displayedQa?.id ?? '__empty__'
   const retainedFocusQaIds = useMemo(
     () => getRetainedFocusQaIds(qaPairs.map((item) => item.id), displayedQa?.id ?? null, streamingIds),
@@ -136,11 +156,20 @@ export default function InterviewOverlay() {
   )
   const activeFocusTab = activeFocusTabsByQaId[displayedQaKey] ?? focusTabs[0]?.key ?? 'answer'
   const activeSection = focusTabs.find((tab) => tab.key === activeFocusTab) ?? focusTabs[0]
+  const introViewActive = overlayMode === 'focus'
+    ? activeFocusTab === 'intro'
+    : promptPanel === 'intro' && introAvailable
 
   const overlayAnswerSlice = useMemo(() => sliceMaxLines(answerText, maxLines), [answerText, maxLines])
 
   const answerScrollRef = useRef<HTMLDivElement | null>(null)
   const answerAutoFollowRef = useRef(true)
+  const scrollIntro = useCallback((direction: 'prev' | 'next') => {
+    const el = introScrollRef.current
+    if (!el) return
+    const step = Math.max(120, Math.round(el.clientHeight * 0.8))
+    el.scrollBy({ top: direction === 'next' ? step : -step, behavior: 'smooth' })
+  }, [])
   const updateAnswerAutoFollow = useCallback(() => {
     if (overlayMode === 'prompt' && !overlayPromptAutoFollow) {
       answerAutoFollowRef.current = false
@@ -154,6 +183,14 @@ export default function InterviewOverlay() {
   useEffect(() => {
     answerAutoFollowRef.current = overlayMode !== 'prompt' || overlayPromptAutoFollow
   }, [displayedQaKey, overlayMode, activeFocusTab, overlayPromptAutoFollow])
+
+  useEffect(() => {
+    introActiveRef.current = introViewActive
+  }, [introViewActive])
+
+  useEffect(() => {
+    if (introHintHits.length > 0) setPromptPanel('intro')
+  }, [introHintHits.length])
 
   useLayoutEffect(() => {
     if (!isStreaming) return
@@ -240,6 +277,15 @@ export default function InterviewOverlay() {
       removeShortcutsListener?.()
     }
   }, [applyState, refreshShortcuts, setShortcuts, syncPrefs])
+
+  useEffect(() => {
+    const onIntroHint = window.electronAPI?.onIntroHint
+    if (!onIntroHint) return
+    const remove = onIntroHint((payload) => {
+      useIntroHintStore.getState().applyRemotePayload(payload)
+    })
+    return () => remove?.()
+  }, [])
 
   const suppressMouseSelection = useCallback((event: React.MouseEvent<HTMLDivElement>) => {
     event.preventDefault()
@@ -345,7 +391,16 @@ export default function InterviewOverlay() {
     })
   }, [displayedQaKey, focusTabs, retainedFocusQaIds])
 
+  const togglePromptPanel = useCallback((direction: 'prev' | 'next') => {
+    if (!introAvailable) return
+    setPromptPanel(direction === 'next' ? 'intro' : 'answer')
+  }, [introAvailable])
+
   const moveOverlayQuestion = useCallback((direction: 'prev' | 'next') => {
+    if (introActiveRef.current) {
+      scrollIntro(direction)
+      return
+    }
     if (qaPairs.length < 2) return
     // Functional update so rapid successive next/prev (one act / one key-repeat
     // burst) advances from the latest pin, not a stale closure.
@@ -367,11 +422,14 @@ export default function InterviewOverlay() {
       }
       return nextId
     })
-  }, [displayedQa?.id, latestQa?.id, qaPairs])
+  }, [displayedQa?.id, latestQa?.id, qaPairs, scrollIntro])
 
   useEffect(() => {
-    return window.electronAPI?.onFocusTabCommand?.((direction) => { moveFocusTab(direction) })
-  }, [moveFocusTab])
+    return window.electronAPI?.onFocusTabCommand?.((direction) => {
+      if (overlayMode === 'focus') moveFocusTab(direction)
+      else togglePromptPanel(direction)
+    })
+  }, [moveFocusTab, overlayMode, togglePromptPanel])
 
   useEffect(() => {
     return window.electronAPI?.onOverlayQuestionCommand?.((direction) => { moveOverlayQuestion(direction) })
@@ -403,21 +461,63 @@ export default function InterviewOverlay() {
     { key: 'hide' as const, label: '隐藏面板', shortcut: shortcuts.toggleInterviewOverlay?.key },
   ]
 
-  const renderedAnswer = hasContent ? (
-    <div className="ov-answer-stack">
-      {displayedQa && qaPairs.length > 1 && (
-        <div className="ov-review-line">
-          {isReviewingHistory ? '回看' : '当前'} {displayedQaIndex + 1}/{qaPairs.length} · {displayedQa.question}
-        </div>
-      )}
-      {activeVisionVerify && <OverlayVisionVerify verify={activeVisionVerify} />}
-      <OverlayMarkdown content={overlayAnswerSlice.text} />
-      {isStreaming && <span className="ov-caret" />}
+  const introHintsNode = introAvailable ? (
+    <OverlayIntroHints
+      hits={introHintHits}
+      status={introHintStatus}
+      question={introHintQuestion}
+      scrollRef={introScrollRef}
+      onPage={scrollIntro}
+    />
+  ) : null
+
+  const panelSwitchNode = introAvailable ? (
+    <div className="ov-panel-switch" aria-label="面板切换">
+      <button
+        type="button"
+        className={introViewActive ? '' : 'ov-panel-switch--active'}
+        onMouseDown={suppressToolbarMouseDown}
+        onClick={() => setPromptPanel('answer')}
+      >
+        答案
+      </button>
+      <button
+        type="button"
+        className={introViewActive ? 'ov-panel-switch--active' : ''}
+        onMouseDown={suppressToolbarMouseDown}
+        onClick={() => setPromptPanel('intro')}
+      >
+        介绍稿 {introHintHits.length}
+      </button>
+      <span aria-hidden>
+        <kbd>{getShortcutDisplay(shortcuts.focusPrevTab?.key ?? 'CommandOrControl+Left')}</kbd>
+        <kbd>{getShortcutDisplay(shortcuts.focusNextTab?.key ?? 'CommandOrControl+Right')}</kbd>
+      </span>
     </div>
-  ) : (
-    <span className="ov-standby-hint" style={{ fontSize: `${answerFontSize}px` }}>
-      {isRecording ? (isExamMode ? '笔试中…' : '正在聆听…') : (isExamMode ? '点击开始笔试' : '等待面试开始')}
-    </span>
+  ) : null
+
+  const renderedAnswer = (
+    <div className="ov-answer-stack">
+      {panelSwitchNode}
+      {introViewActive ? introHintsNode : (
+        hasContent ? (
+          <>
+            {displayedQa && qaPairs.length > 1 && (
+              <div className="ov-review-line">
+                {isReviewingHistory ? '回看' : '当前'} {displayedQaIndex + 1}/{qaPairs.length} · {displayedQa.question}
+              </div>
+            )}
+            {activeVisionVerify && <OverlayVisionVerify verify={activeVisionVerify} />}
+            <OverlayMarkdown content={overlayAnswerSlice.text} />
+            {isStreaming && <span className="ov-caret" />}
+          </>
+        ) : (
+          <span className="ov-standby-hint" style={{ fontSize: `${answerFontSize}px` }}>
+            {isRecording ? (isExamMode ? '笔试中…' : '正在聆听…') : (isExamMode ? '点击开始笔试' : '等待面试开始')}
+          </span>
+        )
+      )}
+    </div>
   )
 
   if (overlayMode === 'focus') {
@@ -460,7 +560,7 @@ export default function InterviewOverlay() {
               </button>
             ))}
             <span className="ov-focus-tab-keys" aria-hidden>
-              <span>切换分区</span>
+              <span>切换面板</span>
               <kbd>{getShortcutDisplay(shortcuts.focusPrevTab?.key ?? 'CommandOrControl+Left')}</kbd>
               <kbd>{getShortcutDisplay(shortcuts.focusNextTab?.key ?? 'CommandOrControl+Right')}</kbd>
             </span>
@@ -475,7 +575,7 @@ export default function InterviewOverlay() {
                 </span>
               )}
               <span aria-hidden>
-                <span className="ov-focus-key-label">切换题目</span>
+                <span className="ov-focus-key-label">{introViewActive ? '介绍稿翻页' : '切换题目'}</span>
                 <kbd>{getShortcutDisplay(shortcuts.overlayPrevQuestion?.key ?? 'CommandOrControl+Up')}</kbd>
                 <kbd>{getShortcutDisplay(shortcuts.overlayNextQuestion?.key ?? 'CommandOrControl+Down')}</kbd>
               </span>
@@ -488,21 +588,23 @@ export default function InterviewOverlay() {
             style={{ fontSize: `${answerFontSize}px`, color: FOCUS_TEXT_COLOR }}
             onScroll={updateAnswerAutoFollow}
           >
-            {hasContent ? (
-              <div className="ov-focus-active-pane" key={`${displayedQaKey}:${activeSection.key}`}>
-                {activeVisionVerify && <OverlayVisionVerify verify={activeVisionVerify} />}
-                <FocusSection
-                  title={activeSection.label}
-                  section={sliceMaxLines(activeSection.content, maxLines)}
-                  muted={!activeSection.content.trim()}
-                  emptyHint={activeSection.isGenerating ? '正在生成这个分区…' : '当前回答还没有拆出这个分区。'}
-                />
-                {isStreaming && <span className="ov-caret" />}
-              </div>
-            ) : (
-              <span className="ov-standby-hint" style={{ fontSize: `${answerFontSize}px` }}>
-                {isRecording ? (isExamMode ? '笔试中…' : '正在聆听…') : (isExamMode ? '点击开始笔试' : '等待面试开始')}
-              </span>
+            {activeFocusTab === 'intro' ? introHintsNode : (
+              hasContent ? (
+                <div className="ov-focus-active-pane" key={`${displayedQaKey}:${activeSection.key}`}>
+                  {activeVisionVerify && <OverlayVisionVerify verify={activeVisionVerify} />}
+                  <FocusSection
+                    title={activeSection.label}
+                    section={sliceMaxLines(activeSection.content, maxLines)}
+                    muted={!activeSection.content.trim()}
+                    emptyHint={activeSection.isGenerating ? '正在生成这个分区…' : '当前回答还没有拆出这个分区。'}
+                  />
+                  {isStreaming && <span className="ov-caret" />}
+                </div>
+              ) : (
+                <span className="ov-standby-hint" style={{ fontSize: `${answerFontSize}px` }}>
+                  {isRecording ? (isExamMode ? '笔试中…' : '正在聆听…') : (isExamMode ? '点击开始笔试' : '等待面试开始')}
+                </span>
+              )
             )}
           </div>
         </div>
@@ -526,6 +628,65 @@ export default function InterviewOverlay() {
         >
           {renderedAnswer}
         </div>
+      </div>
+    </div>
+  )
+}
+
+function OverlayIntroHints({
+  hits,
+  status,
+  question,
+  scrollRef,
+  onPage,
+}: {
+  hits: KBHit[]
+  status: IntroHintStatus
+  question: string
+  scrollRef: React.RefObject<HTMLDivElement | null>
+  onPage: (direction: 'prev' | 'next') => void
+}) {
+  if (!hits.length) return null
+
+  return (
+    <div className="ov-intro-hints" aria-label="介绍稿提示">
+      <div className="ov-intro-head">
+        <span>介绍稿提示</span>
+        <span className="ov-intro-status">
+          {status === 'searching' ? '检索中' : `${hits.length} 条命中`}
+        </span>
+      </div>
+      <div className="ov-intro-pager">
+        <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => onPage('prev')}>
+          ↑ 上一页
+        </button>
+        <button type="button" onMouseDown={(event) => event.preventDefault()} onClick={() => onPage('next')}>
+          ↓ 下一页
+        </button>
+        <span>滚轮或上下键翻页</span>
+      </div>
+      {question && <div className="ov-intro-question">{question}</div>}
+      <div className="ov-intro-scroll" ref={scrollRef}>
+        {hits.map((hit, index) => {
+          const terms = introTermsFromSection(hit.section_path)
+          return (
+            <div key={`${hit.path}:${index}`} className="ov-intro-card">
+              <div className="ov-intro-source">
+                {introDocName(hit.path)}
+                {hit.section_path ? ` · ${hit.section_path}` : ''}
+              </div>
+              <div className="ov-intro-excerpt">
+                {splitIntroHighlights(hit.excerpt, terms).map((segment, segmentIndex) =>
+                  segment.highlighted ? (
+                    <mark key={segmentIndex}>{segment.text}</mark>
+                  ) : (
+                    <span key={segmentIndex}>{segment.text}</span>
+                  ),
+                )}
+              </div>
+            </div>
+          )
+        })}
       </div>
     </div>
   )

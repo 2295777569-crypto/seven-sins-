@@ -118,3 +118,37 @@ def test_stats_reflects_counts(store: KBStore):
     assert s["total_docs"] == 1
     assert s["total_chunks"] == 2
     assert s["last_mtime"] == 10.0
+
+
+def test_list_docs_and_fts_respect_path_prefix(store: KBStore):
+    normal_id = store.upsert_doc("redis/persistence.md", 1.0, 1, "markdown", "Redis")
+    intro_id = store.upsert_doc("intro-script/self.md", 2.0, 1, "markdown", "Self")
+    store.replace_chunks(normal_id, [Chunk("Redis", "RDB 快照", 0)])
+    store.replace_chunks(intro_id, [Chunk("自我介绍", "RDB 持久化经验", 0)])
+
+    normal_docs = store.list_docs(path_prefix="redis")
+    intro_docs = store.list_docs(path_prefix="intro-script")
+    assert [d["path"] for d in normal_docs] == ["redis/persistence.md"]
+    assert [d["path"] for d in intro_docs] == ["intro-script/self.md"]
+
+    intro_hits = store.fts_search("RDB", limit=5, path_prefix="intro-script")
+    assert len(intro_hits) == 1
+    assert intro_hits[0]["path"] == "intro-script/self.md"
+
+
+def test_get_doc_text_joins_chunks_and_checks_prefix(store: KBStore):
+    doc_id = store.upsert_doc("intro-script/self.md", 3.0, 1, "markdown", "Self")
+    store.replace_chunks(
+        doc_id,
+        [
+            Chunk("自我介绍 > 开场", "我叫小林", 0),
+            Chunk("自我介绍 > 项目", "负责 Redis 持久化", 1),
+        ],
+    )
+    doc = store.get_doc_text("intro-script/self.md", path_prefix="intro-script")
+    assert doc is not None
+    assert "我叫小林" in doc["text"]
+    assert "负责 Redis 持久化" in doc["text"]
+    assert "## 自我介绍 > 开场" in doc["text"]
+    assert doc["chunk_count"] == 2
+    assert store.get_doc_text("redis/persistence.md", path_prefix="intro-script") is None

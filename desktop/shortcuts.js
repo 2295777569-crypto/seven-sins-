@@ -106,6 +106,13 @@ const DEFAULT_SHORTCUTS = {
     label: '切换思考模式',
     category: '实时辅助',
   },
+  toggleDocViewer: {
+    action: 'toggleDocViewer',
+    key: 'CommandOrControl+Shift+D',
+    defaultKey: 'CommandOrControl+Shift+D',
+    label: '文档阅读器开关',
+    category: '知识库',
+  },
 };
 
 const SUPPORTED_KEYS = new Set([

@@ -20,6 +20,22 @@ BACKEND_DIR = Path(__file__).resolve().parents[1]
 if str(BACKEND_DIR) not in sys.path:
     sys.path.insert(0, str(BACKEND_DIR))
 
+# 测试环境无 PortAudio: 用 stub 满足 services/audio.py 的 import 与类注解求值
+import types as _types
+
+sys.modules.setdefault(
+    "sounddevice",
+    _types.SimpleNamespace(
+        InputStream=object,
+        RawInputStream=object,
+        OutputStream=object,
+        WasapiSettings=object,
+        query_devices=lambda *a, **k: [],
+        query_hostapis=lambda *a, **k: [],
+        default=_types.SimpleNamespace(device=None),
+    ),
+)
+
 pipeline = importlib.import_module("api.assist.pipeline")
 
 

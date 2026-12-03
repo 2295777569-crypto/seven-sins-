@@ -1,6 +1,6 @@
-appId: io.github.walnut233.interviewassistant
-productName: 智能面试学习辅助助手
-executableName: InterviewAssistant
+appId: io.github.walnut233.sevensins
+productName: 七宗罪
+executableName: SevenSins
 electronDist: node_modules/electron/dist
 asar: true
 electronLanguages:

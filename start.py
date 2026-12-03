@@ -250,9 +250,21 @@ def build_frontend(force: bool = False):
     return True
 
 
+def _electron_executable() -> str:
+    """Return the platform-specific Electron binary path."""
+    dist_dir = os.path.join(DESKTOP_DIR, "node_modules", "electron", "dist")
+    system = platform.system()
+    if system == "Windows":
+        return os.path.join(dist_dir, "electron.exe")
+    if system == "Darwin":
+        return os.path.join(dist_dir, "Electron.app", "Contents", "MacOS", "Electron")
+    return os.path.join(dist_dir, "electron")
+
+
 def ensure_electron():
-    """Make sure desktop/node_modules/electron exists."""
-    if os.path.isdir(os.path.join(DESKTOP_DIR, "node_modules", "electron")):
+    """Make sure the Electron binary is really installed, not just its npm package dir."""
+    electron_exe = _electron_executable()
+    if os.path.isfile(electron_exe):
         return True
 
     npm = _find_npm()
@@ -260,9 +272,21 @@ def ensure_electron():
         _print_node_help()
         return False
 
-    print("[...] 安装 Electron 依赖...")
-    r = subprocess.run([npm, "install"], cwd=DESKTOP_DIR, **_hidden_process_kwargs())
-    return r.returncode == 0
+    print("[...] Electron 二进制缺失，正在重新安装...")
+    package_dir = os.path.join(DESKTOP_DIR, "node_modules", "electron")
+    if os.path.isdir(package_dir):
+        cmd = [npm, "rebuild", "electron"]
+    else:
+        cmd = [npm, "install"]
+    r = subprocess.run(cmd, cwd=DESKTOP_DIR, **_hidden_process_kwargs())
+    if r.returncode != 0 or not os.path.isfile(electron_exe):
+        print("[ERROR] Electron 安装失败，二进制仍不存在。")
+        print("  国内网络可先设置镜像再重试：")
+        print("    set ELECTRON_MIRROR=https://npmmirror.com/mirrors/electron/")
+        print(f"    cd {DESKTOP_DIR} && npm install")
+        return False
+    print("[OK] Electron 安装完成")
+    return True
 
 
 # ---------------------------------------------------------------------------
@@ -465,7 +489,7 @@ def main():
     args = parser.parse_args()
 
     print("=" * 50)
-    print("  面试学习助手")
+    print("  七宗罪")
     print("=" * 50)
     print()
 

@@ -550,7 +550,7 @@ async function preparePage(browser, baseUrl, scenario) {
 }
 
 async function captureAssist(page, outputPath) {
-  await page.getByRole('heading', { name: '学习助手' }).waitFor({ timeout: 5000 })
+  await page.getByRole('heading', { name: '七宗罪' }).waitFor({ timeout: 5000 })
   await page.getByText(/引用 2 条本地笔记/).waitFor({ timeout: 5000 }).catch(() => null)
   await page.screenshot({ path: outputPath })
 }

@@ -14,6 +14,7 @@ import { useInterviewStore } from '@/stores/configStore'
 import { useShortcutsStore } from '@/stores/shortcutsStore'
 import { useUiPrefsStore } from '@/stores/uiPrefsStore'
 import { updateConfigAndRefresh } from '@/lib/configSync'
+import { readKbReferenceAutoExpand, writeKbReferenceAutoExpand } from '@/lib/kbPrefs'
 import { COLOR_SCHEME_OPTIONS } from '@/lib/colorScheme'
 import { prepareExamOverlayPrompt } from '@/lib/examOverlay'
 import { getShortcutDisplay } from '@/lib/shortcuts'
@@ -118,6 +119,7 @@ export default function PreferencesTab({ variant = 'main' }: { variant?: 'main' 
   const [kbTopK, setKbTopK] = useState(4)
   const [kbDeadlineMs, setKbDeadlineMs] = useState(150)
   const [kbAsrDeadlineMs, setKbAsrDeadlineMs] = useState(80)
+  const [kbReferenceAutoExpand, setKbReferenceAutoExpand] = useState(readKbReferenceAutoExpand)
   const autoSave = useAutoSaveSetting<Record<string, unknown>>(updateConfigAndRefresh)
 
   useEffect(() => {
@@ -586,6 +588,19 @@ export default function PreferencesTab({ variant = 'main' }: { variant?: 'main' 
               }
             }}
             label={config?.kb_enabled ? '已开启' : '已关闭'}
+          />
+        </Field>
+        <Field
+          label="引用笔记默认展开"
+          hint="关闭后回答中的引用笔记默认折叠，点击「引用 N 条本地笔记」再展开；手动切换过的卡片不会被覆盖"
+        >
+          <Toggle
+            checked={kbReferenceAutoExpand}
+            onChange={(v) => {
+              setKbReferenceAutoExpand(v)
+              writeKbReferenceAutoExpand(v)
+            }}
+            label={kbReferenceAutoExpand ? '默认展开' : '默认折叠'}
           />
         </Field>
         <Field

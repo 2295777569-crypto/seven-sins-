@@ -168,6 +168,19 @@ async def update_session(session_id: int, req: UpdateSessionRequest):
         raise HTTPException(500, str(e))
 
 
+@router.delete("/review/sessions/{session_id}")
+async def delete_session(session_id: int):
+    """删除一场复盘记录及其关联问答。"""
+    try:
+        if not review.delete_session(session_id):
+            raise HTTPException(404, "Session not found")
+        return {"success": True, "session_id": session_id}
+    except HTTPException:
+        raise
+    except Exception as e:
+        raise HTTPException(500, str(e))
+
+
 @router.post("/review/asr-correction-test")
 async def test_asr_correction(req: AsrCorrectionTestRequest):
     """测试当前复盘模型是否可用于 ASR 纠错。"""

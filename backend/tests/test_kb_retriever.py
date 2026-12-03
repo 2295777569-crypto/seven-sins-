@@ -22,6 +22,12 @@ def setup_retriever(tmp_path, monkeypatch):
         "# Redis 持久化\n\n## RDB\n\nRDB 是 Redis 快照持久化方式。\n\n## AOF\n\nAOF 追加日志。",
         encoding="utf-8",
     )
+    intro_dir = kb_dir / "intro-script"
+    intro_dir.mkdir()
+    (intro_dir / "self.md").write_text(
+        "# 自我介绍\n\n## 项目经历\n\n我负责 Redis 持久化方案设计，熟悉缓存架构。\n",
+        encoding="utf-8",
+    )
 
     cfg = cfg_mod.get_config()
     monkeypatch.setattr(cfg, "kb_dir", str(kb_dir), raising=False)
@@ -29,6 +35,9 @@ def setup_retriever(tmp_path, monkeypatch):
     monkeypatch.setattr(cfg, "kb_enabled", True, raising=False)
     monkeypatch.setattr(cfg, "kb_min_score", 0.0, raising=False)
     monkeypatch.setattr(cfg, "kb_asr_min_query_chars", 6, raising=False)
+    # 隔离真实 config.json 的混合检索开关: 本文件测的是纯关键词路径
+    monkeypatch.setattr(cfg, "kb_embedding_enabled", False, raising=False)
+    monkeypatch.setattr(cfg, "kb_hybrid_enabled", False, raising=False)
     monkeypatch.setattr(
         cfg,
         "kb_trigger_modes",
@@ -104,6 +113,18 @@ def test_long_cjk_query_partial_match(setup_retriever):
     )
     assert hits, "长 CJK query 应允许部分 bigram 匹配, 否则真实问答永远 0 命中"
     assert any("RDB" in h.text or "快照" in h.text for h in hits)
+
+
+def test_path_prefix_limits_hits(setup_retriever):
+    hits = setup_retriever.retrieve(
+        "Redis 持久化 RDB",
+        k=5,
+        deadline_ms=500,
+        path_prefix="intro-script",
+    )
+    assert hits
+    assert all(h.path.startswith("intro-script/") for h in hits)
+    assert any("Redis" in h.text for h in hits)
 
 
 def test_deadline_enforced(setup_retriever, monkeypatch):
