@@ -29,8 +29,6 @@ extraResources:
     to: backend-entry.py
   - from: ../LICENSE
     to: LICENSE
-  - from: ../README.md
-    to: README.md
   - from: ../.packaging/windows/runtime-requirements.txt
     to: runtime-requirements.txt
 win:
